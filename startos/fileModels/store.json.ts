@@ -7,6 +7,9 @@ const shape = z.looseObject({
   apiKey: z.string(),
   adminPassword: nullableString,
   mediaSources: z.array(z.enum(['filebrowser', 'nextexplorer'])).catch([]),
+  // The name each granted shared volume was mounted under on the last start,
+  // by id. A name that differs from it is a rename, which Sonarr's paths follow.
+  sharedVolumeNames: z.record(z.string(), z.string()).catch({}),
   qbittorrentConnected: z.boolean().catch(false),
   qbittorrentClientId: z.number().nullable().catch(null),
   nzbgetConnected: z.boolean().catch(false),

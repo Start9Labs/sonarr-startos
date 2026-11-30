@@ -11,6 +11,7 @@ export const manifest = setupManifest({
   donationUrl: 'https://opencollective.com/sonarr',
   description: { short, long },
   volumes: ['startos', 'main', 'public'],
+  sharedVolumes: true,
   images: {
     sonarr: {
       source: { dockerTag: 'lscr.io/linuxserver/sonarr:4.0.20.3014-ls7' },

@@ -26,11 +26,11 @@ const dict = {
   '- FileBrowser Quantum: mounted at /mnt/filebrowser\n- NextExplorer: mounted at /mnt/nextexplorer, one folder per location, such as /mnt/nextexplorer/Files': 15,
   'FileBrowser Quantum': 16,
   NextExplorer: 17,
-  'Choose which file managers Sonarr stores your TV library in and reads finished downloads from. Each one is mounted read-write, and changing the selection restarts Sonarr.': 18,
+  'Choose which file managers Sonarr stores your TV library in and reads finished downloads from. Each one is mounted read-write, and changing the selection restarts Sonarr. Shared volumes are not chosen here: give Sonarr access to one in StartOS and it is mounted at /mnt/volumes/<volume name>.': 18,
 
   // init/tasks.ts
   'Set the admin password before signing in': 19,
-  'Choose where Sonarr stores your TV library': 20,
+  'Choose where Sonarr stores your TV library, or give it access to a shared volume': 20,
 
   // actions/connectQbittorrent.ts
   'Disconnect qBittorrent': 21,
@@ -47,6 +47,9 @@ const dict = {
   'Connect Prowlarr': 30,
   'Sync the indexers in Prowlarr on this server to Sonarr. Changing the connection restarts Sonarr.': 31,
   'Removes the Sonarr (StartOS) application from Prowlarr. Indexers it already synced stay in Sonarr.': 32,
+  'Shared Volumes': 33,
+  'Not available: ${names}': 34,
+  'Available under /mnt/volumes: ${names}': 35,
 } as const
 
 /**

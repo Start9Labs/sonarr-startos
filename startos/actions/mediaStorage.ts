@@ -15,7 +15,6 @@ const inputSpec = InputSpec.of({
       nextexplorer: i18n('NextExplorer'),
     },
     default: [],
-    minLength: 1,
   }),
 })
 
@@ -25,7 +24,7 @@ export const mediaStorage = sdk.Action.withInput(
   async () => ({
     name: i18n('Media Storage'),
     description: i18n(
-      'Choose which file managers Sonarr stores your TV library in and reads finished downloads from. Each one is mounted read-write, and changing the selection restarts Sonarr.',
+      'Choose which file managers Sonarr stores your TV library in and reads finished downloads from. Each one is mounted read-write, and changing the selection restarts Sonarr. Shared volumes are not chosen here: give Sonarr access to one in StartOS and it is mounted at /mnt/volumes/<volume name>.',
     ),
     warning: null,
     allowedStatuses: 'any',
