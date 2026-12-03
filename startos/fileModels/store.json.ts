@@ -5,7 +5,6 @@ const nullableString = z.string().nullable().catch(null)
 const sharedVolumeLocation = z.looseObject({
   volumeId: z.string(),
   suffix: z.string(),
-  paths: z.array(z.string()),
 })
 
 const shape = z.looseObject({
@@ -18,8 +17,15 @@ const shape = z.looseObject({
     .looseObject({
       volumeIds: z.array(z.string()),
       stagingRoot: z.string(),
-      roots: z.array(sharedVolumeLocation),
-      series: z.array(sharedVolumeLocation.extend({ id: z.number() })),
+      roots: z.array(
+        sharedVolumeLocation.extend({ rootIds: z.array(z.number()).default([]) }),
+      ),
+      series: z.array(
+        sharedVolumeLocation.extend({
+          id: z.number(),
+          paths: z.array(z.string()),
+        }),
+      ),
     })
     .nullable()
     .catch(null),

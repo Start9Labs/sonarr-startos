@@ -133,16 +133,16 @@ async function followRenamedVolumes(
         { item, current, entry: { ...location, id: item.id, paths: [current] } },
       ]
     })
-    const plannedRootPaths = new Set(previous.roots.flatMap((r) => r.paths))
+    const plannedRootIds = new Set(previous.roots.flatMap((r) => r.rootIds))
     const pending = {
       volumeIds: [...volumeIds, ...renamed.map((v) => v.id)],
       stagingRoot,
       roots: [
         ...previous.roots.filter((r) => granted.has(r.volumeId)),
         ...roots.flatMap((root) => {
-          if (plannedRootPaths.has(root.path)) return []
+          if (plannedRootIds.has(root.id)) return []
           const location = locate(root.path)
-          return location ? [{ ...location, paths: [root.path] }] : []
+          return location ? [{ ...location, rootIds: [root.id] }] : []
         }),
       ],
       series: series.map(({ entry }) => entry),
@@ -165,27 +165,28 @@ async function followRenamedVolumes(
       return
     }
 
-    const rememberPath = (paths: string[], path: string) => {
-      if (paths.includes(path)) return false
-      paths.push(path)
-      return true
-    }
-    const rootPaths = new Set(roots.map((root) => root.path))
+    const rootIdsByPath = new Map(roots.map(({ path, id }) => [path, id]))
+    const ownedRootIds = new Set(pending.roots.flatMap((root) => root.rootIds))
     const targets = new Set<string>()
     for (const root of pending.roots) {
       const path = targetPath(root.volumeId, root.suffix)
       targets.add(path)
-      if (rememberPath(root.paths, path)) await savePending()
-      if (!rootPaths.has(path)) {
-        await request('/rootfolder', 'POST', { path })
-        rootPaths.add(path)
-      }
+      const existingId = rootIdsByPath.get(path)
+      // A matching path does not transfer root ownership.
+      if (existingId !== undefined && !ownedRootIds.has(existingId)) continue
+      const id =
+        existingId ??
+        (await request<Located>('/rootfolder', 'POST', { path })).id
+      rootIdsByPath.set(path, id)
+      ownedRootIds.add(id)
+      if (root.rootIds.includes(id)) continue
+      root.rootIds.push(id)
+      await savePending()
     }
 
-    const oldPaths = new Set(pending.roots.flatMap((root) => root.paths))
-    // Sonarr rejects a series target that is still registered as a root folder.
+    // Sonarr rejects series targets registered as roots.
     for (const root of roots)
-      if (oldPaths.has(root.path) && !targets.has(root.path))
+      if (ownedRootIds.has(root.id) && !targets.has(root.path))
         await request(`/rootfolder/${root.id}`, 'DELETE')
 
     const updatePath = (item: SeriesResource, path: string) =>
@@ -199,8 +200,12 @@ async function followRenamedVolumes(
       return target === current ? [] : [{ item, current, target, entry }]
     })
     let newPaths = false
-    for (const { entry, target } of moves)
-      if (rememberPath(entry.paths, target)) newPaths = true
+    for (const { entry, target } of moves) {
+      if (!entry.paths.includes(target)) {
+        entry.paths.push(target)
+        newPaths = true
+      }
+    }
     if (newPaths) await savePending()
 
     const targetsByPath = new Set(moves.map((move) => move.target))
