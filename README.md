@@ -76,7 +76,9 @@ Three volumes of its own, plus a read-write mount of each file manager the user 
 
 **Shared volumes follow the same contract by name.** Every shared volume granted to Sonarr is mounted at `/mnt/volumes/<volume name>`, with nothing to select in Media Storage, and qBittorrent mounts each of its own grants at the same path. Grants do not pass through a dependency, so Sonarr and qBittorrent each need their own access to a volume; a download Sonarr cannot see is not imported. A volume that is offline at start (an unplugged drive, an unreachable share) leaves an empty read-only folder in its place and fails the Shared Volumes check; Sonarr runs, and root folders on it show as missing until it is back. NZBGet has no shared-volume support, so its downloads still arrive through a file manager.
 
-**A rename is followed.** The mount point carries the volume's name, so `store.json` remembers the name each volume id was last mounted under. When a name differs at start, `reconcile` moves what Sonarr recorded under the old path, through Sonarr's API once it is up: each root folder is re-added at the new path, series under it are bulk-edited onto the new root folder without moving files, series outside every root folder are updated one at a time, and the old root folder is deleted. Nothing on disk is touched. The names are saved only after all of that succeeds, so a failure is retried on the next start; a volume that is revoked is forgotten, so one renamed while Sonarr had no access to it is not followed. Import lists, the recycling bin and remote path mappings that name the old path are not rewritten.
+**A rename is followed.** Before writing to Sonarr's API, `reconcile` saves each affected root folder and series' volume ID and relative path. Retries use those saved associations even if an earlier attempt changed Sonarr's paths. The oneshot adds the new root folders, updates series paths without moving files, and deletes obsolete root folders. Only after those updates succeed does it record the new volume names and clear the plan.
+
+A pending rename waits, with Sonarr running, until a start finds every affected granted volume mounted. Sonarr's API requires a writable directory to add a root folder, so a rename that adds one cannot finish with a read-only grant. When series paths conflict during a rename, their database references may temporarily point outside the shared volumes at `/mnt/.startos-volume-rename-<id>`. Revoking a volume drops its pending updates; any temporary series paths left behind need manual correction. A rename while Sonarr has no access is not followed. Import lists, the recycling bin and remote path mappings are not rewritten.
 
 ## File Models
 
@@ -93,7 +95,8 @@ Three models.
 | `apiKey`                 | Install                                  | 32 hex characters; also published as `api-key` on `public`                       |
 | `adminPassword`          | Set Admin Password                       | Plaintext, because Sonarr's API takes the password itself                        |
 | `mediaSources`           | Media Storage                            | `filebrowser`, `nextexplorer`, or both                                           |
-| `sharedVolumeNames`      | `reconcile`                              | Shared volume id to the name it was last mounted under; a difference is a rename |
+| `sharedVolumeNames`      | `reconcile`                              | Shared volume id to the last reconciled name; a difference is a rename            |
+| `sharedVolumeRename`     | `reconcile`                              | Pending root/series volume IDs and suffixes, root-path history and staging path |
 | `qbittorrentConnected`   | Connect qBittorrent                      | Whether qBittorrent is connected                                                 |
 | `qbittorrentClientId`    | `reconcile`                              | Sonarr's id for `qBittorrent (StartOS)`                                          |
 | `nzbgetConnected`        | Connect NZBGet                           | Whether NZBGet is connected                                                      |
@@ -233,7 +236,7 @@ The episode files themselves live in a shared volume, FileBrowser Quantum or Nex
 2. **The API key is fixed by the package.** Regenerating it in the UI lasts only until the next start.
 3. **No local media storage.** Episodes go to a shared volume, FileBrowser Quantum or NextExplorer; Sonarr's own volume holds only its configuration.
 4. **The `qBittorrent (StartOS)` and `NZBGet (StartOS)` clients' name, enabled state, host, port, SSL, username and password, and qBittorrent's API key, are reset on every start.** Their other settings, such as the category, are yours.
-5. **Sonarr reports a library on a shared volume as read-only, and it is not.** **System → Status** shows "Mount containing a series path is mounted read-only" because StartOS keeps a read-only placeholder mounted beneath each shared volume and Sonarr reads that entry. Imports and renames work.
+5. **Sonarr can report a read/write shared volume as read-only.** **System → Status** reads the read-only placeholder mounted beneath the volume, not the grant. This warning does not prevent imports or renames on a writable volume.
 6. **Shared volumes need StartOS 0.4.3 or later**, which this package requires.
 
 ---
@@ -253,9 +256,9 @@ dependency_mounts:
   prowlarr: '/mnt/prowlarr (public, read-only)'
   filebrowser: '/mnt/filebrowser (read-write)'
   nextexplorer: '/mnt/nextexplorer (read-write)'
-shared_volumes: '/mnt/volumes/<name>, every granted one, read-write or read-only as granted'
   qbittorrent: '/mnt/qbittorrent (public, read-only)'
   nzbget: '/mnt/nzbget (public, read-only)'
+shared_volumes: '/mnt/volumes/<name>, every granted one, read-write or read-only as granted'
 file_models: [store.json, config.xml, public/api-key]
 startos_managed_env_vars: [PUID, PGID, TZ]
 dependencies:

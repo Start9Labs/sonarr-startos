@@ -1,8 +1,14 @@
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
+import { hasConfiguredMediaStorage } from '../utils'
 
 const { InputSpec, Value } = sdk
+
+export const mediaStorageRequired = () =>
+  i18n(
+    'Choose where Sonarr stores your TV library, or give it access to a shared volume',
+  )
 
 const inputSpec = InputSpec.of({
   mediaSources: Value.multiselect({
@@ -39,6 +45,11 @@ export const mediaStorage = sdk.Action.withInput(
       (await storeJson.read((s) => s.mediaSources).const(effects)) ?? [],
   }),
 
-  async ({ effects, input }) =>
-    storeJson.merge(effects, { mediaSources: input.mediaSources }),
+  async ({ effects, input }) => {
+    const volumes = await sdk.getSharedVolumes(effects).once()
+    // StartOS clears the task on any successful submission.
+    if (!hasConfiguredMediaStorage(input.mediaSources, volumes))
+      throw new Error(mediaStorageRequired())
+    return storeJson.merge(effects, { mediaSources: input.mediaSources })
+  },
 )

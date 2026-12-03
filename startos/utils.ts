@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { T } from '@start9labs/start-sdk'
 import {
   ArrApi,
@@ -49,90 +50,178 @@ async function canLogIn(password: string) {
   )
 }
 
+export function hasConfiguredMediaStorage(
+  fileManagers: readonly string[],
+  grants: readonly T.GrantedSharedVolume[],
+) {
+  return fileManagers.length > 0 || grants.length > 0
+}
+
 export type SharedVolume = { id: string; name: string; mounted: boolean }
 
 type Located = { id: number; path: string }
+type SeriesResource = Located & Record<string, unknown>
 
-/**
- * A shared volume renamed in StartOS is mounted under its new name, so every
- * path recorded under the old one is moved to match. Nothing on disk moves.
- * `store.json` remembers each volume's name only once that has succeeded, and
- * an offline volume keeps its old name there until it is back.
- */
+// Retries preserve recorded volume ownership, even when names are reused.
 async function followRenamedVolumes(
   effects: T.Effects,
   request: ArrApi,
   volumes: SharedVolume[],
 ) {
-  const known = (await storeJson.read((s) => s.sharedVolumeNames).once()) ?? {}
-  const renames = volumes
-    .filter((v) => v.mounted && known[v.id] && known[v.id] !== v.name)
-    .map((v) => [sharedVolumePath(known[v.id]), sharedVolumePath(v.name)])
-  const moved = (path: string) => {
-    for (const [from, to] of renames)
-      if (path === from || path.startsWith(`${from}/`))
-        return to + path.slice(from.length)
-    return null
+  const state = await storeJson
+    .read((s) => ({
+      names: s.sharedVolumeNames,
+      pending: s.sharedVolumeRename,
+    }))
+    .once()
+  const granted = new Map(volumes.map((v) => [v.id, v]))
+  const known = Object.fromEntries(
+    volumes.flatMap(({ id }) => {
+      const name = state?.names[id]
+      return name === undefined ? [] : [[id, name] as const]
+    }),
+  )
+  const previous = state?.pending ?? {
+    volumeIds: [],
+    stagingRoot: null,
+    roots: [],
+    series: [],
   }
+  const volumeIds = previous.volumeIds.filter((id) => granted.has(id))
+  const renamed = volumes.flatMap(({ id, name }) => {
+    const previousName = known[id]
+    if (
+      previousName === undefined ||
+      previousName === name ||
+      volumeIds.includes(id)
+    )
+      return []
+    return [{ id, from: sharedVolumePath(previousName) }]
+  })
   const trim = (path: string) => path.replace(/\/+$/, '')
 
-  if (renames.length) {
-    const roots = (
-      await request<(Located & Record<string, unknown>)[]>('/rootfolder')
-    ).map((root) => ({ ...root, path: trim(root.path) }))
-    const library =
-      await request<(Located & Record<string, unknown>)[]>('/series')
+  if (volumeIds.length || renamed.length) {
+    const roots = (await request<Located[]>('/rootfolder')).map((root) => ({
+      ...root,
+      path: trim(root.path),
+    }))
+    const library = await request<SeriesResource[]>('/series')
+    const locate = (path: string) => {
+      for (const { id, from } of renamed)
+        if (path === from || path.startsWith(`${from}/`))
+          return { volumeId: id, suffix: path.slice(from.length) }
+      return null
+    }
+    const targetPath = (volumeId: string, suffix: string) =>
+      sharedVolumePath(granted.get(volumeId)!.name) + suffix
+    const seriesIds = new Set(previous.series.map((s) => s.id))
+    const plannedRootPaths = new Set(previous.roots.flatMap((r) => r.paths))
+    const pending = {
+      volumeIds: [...volumeIds, ...renamed.map((v) => v.id)],
+      stagingRoot:
+        previous.stagingRoot ?? `/mnt/.startos-volume-rename-${randomUUID()}`,
+      roots: [
+        ...previous.roots.filter((r) => granted.has(r.volumeId)),
+        ...roots.flatMap((root) => {
+          if (plannedRootPaths.has(root.path)) return []
+          const location = locate(root.path)
+          return location ? [{ ...location, paths: [root.path] }] : []
+        }),
+      ].map((root) => ({
+        ...root,
+        paths: [
+          ...new Set([...root.paths, targetPath(root.volumeId, root.suffix)]),
+        ],
+      })),
+      series: [
+        ...previous.series.filter((s) => granted.has(s.volumeId)),
+        ...library.flatMap((item) => {
+          if (seriesIds.has(item.id)) return []
+          const location = locate(trim(item.path))
+          return location ? [{ ...location, id: item.id }] : []
+        }),
+      ],
+    }
+    await storeJson.update(effects, (store) =>
+      store
+        ? { ...store, sharedVolumeNames: known, sharedVolumeRename: pending }
+        : null,
+    )
 
-    const targets = new Set<string>()
-    for (const { id, ...root } of roots) {
-      const path = moved(root.path)
-      if (!path) continue
-      targets.add(path)
-      if (!roots.some((r) => r.path === path))
-        await request('/rootfolder', 'POST', { ...root, path })
+    const unavailable = volumes.filter(
+      (v) => pending.volumeIds.includes(v.id) && !v.mounted,
+    )
+    if (unavailable.length) {
+      console.warn(
+        `Shared-volume rename waits for: ${unavailable.map((v) => v.name).join(', ')}`,
+      )
+      return
     }
 
-    // Sonarr keeps each folder relative to its root folder, so everything under
-    // one root folder moves in a single bulk edit. The bulk edit only accepts a
-    // root folder, so what sits outside them all is moved one at a time.
-    const byRoot = new Map<string, number[]>()
-    for (const item of library) {
-      const path = moved(trim(item.path))
-      if (!path) continue
-      const root = roots
-        .map((r) => r.path)
-        .filter((r) => item.path.startsWith(`${r}/`))
-        .sort((a, b) => b.length - a.length)[0]
-      if (root) byRoot.set(root, [...(byRoot.get(root) ?? []), item.id])
-      else
-        await request(`/series/${item.id}?moveFiles=false`, 'PUT', {
-          ...item,
-          path,
-          rootFolderPath: undefined,
-        })
-    }
-    for (const [root, ids] of byRoot)
-      await request('/series/editor', 'PUT', {
-        seriesIds: ids,
-        rootFolderPath: moved(root),
-        moveFiles: false,
+    const targets = new Set(
+      pending.roots.map((root) => targetPath(root.volumeId, root.suffix)),
+    )
+    for (const path of targets)
+      if (!roots.some((root) => root.path === path))
+        await request('/rootfolder', 'POST', { path })
+
+    const seriesTargets = new Map(
+      pending.series.map((s) => [s.id, targetPath(s.volumeId, s.suffix)]),
+    )
+    const updatePath = (item: SeriesResource, path: string) =>
+      request(`/series/${item.id}?moveFiles=false`, 'PUT', {
+        ...item,
+        path,
+        rootFolderPath: undefined,
       })
+    const moves = library.flatMap((item) => {
+      const target = seriesTargets.get(item.id)
+      const current = trim(item.path)
+      return target === undefined || target === current
+        ? []
+        : [{ item, current, target }]
+    })
+    const targetsByPath = new Set(moves.map((move) => move.target))
+    const blocksTarget = (path: string) => {
+      for (let end = path.length; end > 0; end = path.lastIndexOf('/', end - 1))
+        if (targetsByPath.has(path.slice(0, end))) return true
+      return false
+    }
+    // Sonarr rejects targets at or above another series path.
+    for (const { item, current } of moves)
+      if (blocksTarget(current))
+        await updatePath(item, `${pending.stagingRoot}/${item.id}`)
 
+    for (const { item, target } of moves.sort(
+      (a, b) => a.target.length - b.target.length,
+    ))
+      await updatePath(item, target)
+
+    const oldPaths = new Set(pending.roots.flatMap((root) => root.paths))
     for (const root of roots)
-      if (moved(root.path) && !targets.has(root.path))
+      if (oldPaths.has(root.path) && !targets.has(root.path))
         await request(`/rootfolder/${root.id}`, 'DELETE')
-
-    for (const [from, to] of renames)
-      console.info(`Shared volume renamed: ${from} -> ${to}`)
   }
 
-  const names = Object.fromEntries(
-    volumes.map((v) => [v.id, (!v.mounted && known[v.id]) || v.name]),
+  const names = Object.fromEntries(volumes.map(({ id, name }) => [id, name]))
+  if (
+    state?.pending ||
+    volumeIds.length ||
+    renamed.length ||
+    JSON.stringify(names) !== JSON.stringify(state?.names ?? {})
   )
-  if (JSON.stringify(names) !== JSON.stringify(known))
     await storeJson.update(effects, (store) =>
-      store ? { ...store, sharedVolumeNames: names } : null,
+      store
+        ? { ...store, sharedVolumeNames: names, sharedVolumeRename: null }
+        : null,
     )
+  for (const { id, name } of volumes) {
+    const previousName = known[id]
+    if (previousName !== undefined && previousName !== name)
+      console.info(
+        `Shared volume renamed: ${sharedVolumePath(previousName)} -> ${sharedVolumePath(name)}`,
+      )
+  }
 }
 
 export async function reconcile(
