@@ -5,21 +5,20 @@ const nullableString = z.string().nullable().catch(null)
 const sharedVolumeLocation = z.looseObject({
   volumeId: z.string(),
   suffix: z.string(),
+  paths: z.array(z.string()),
 })
 
 const shape = z.looseObject({
   apiKey: z.string(),
   adminPassword: nullableString,
   mediaSources: z.array(z.enum(['filebrowser', 'nextexplorer'])).catch([]),
-  // Names reflect the last reconciliation, not current mounts.
+  // New grants get an initial name; pending renames retain the previous name.
   sharedVolumeNames: z.record(z.string(), z.string()).catch({}),
   sharedVolumeRename: z
     .looseObject({
       volumeIds: z.array(z.string()),
       stagingRoot: z.string(),
-      roots: z.array(
-        sharedVolumeLocation.extend({ paths: z.array(z.string()) }),
-      ),
+      roots: z.array(sharedVolumeLocation),
       series: z.array(sharedVolumeLocation.extend({ id: z.number() })),
     })
     .nullable()

@@ -75,11 +75,9 @@ async function followRenamedVolumes(
     }))
     .once()
   const granted = new Map(volumes.map((v) => [v.id, v]))
+  const names = Object.fromEntries(volumes.map(({ id, name }) => [id, name]))
   const known = Object.fromEntries(
-    volumes.flatMap(({ id }) => {
-      const name = state?.names[id]
-      return name === undefined ? [] : [[id, name] as const]
-    }),
+    volumes.map(({ id, name }) => [id, state?.names[id] ?? name]),
   )
   const previous = state?.pending ?? {
     volumeIds: [],
@@ -114,12 +112,31 @@ async function followRenamedVolumes(
     }
     const targetPath = (volumeId: string, suffix: string) =>
       sharedVolumePath(granted.get(volumeId)!.name) + suffix
-    const seriesIds = new Set(previous.series.map((s) => s.id))
+    const stagingRoot =
+      previous.stagingRoot ?? `/mnt/.startos-volume-rename-${randomUUID()}`
+    const stagedPath = (id: number) => `${stagingRoot}/${id}`
+    const previousSeries = new Map(previous.series.map((s) => [s.id, s]))
+    const series = library.flatMap((item) => {
+      const current = trim(item.path)
+      const saved = previousSeries.get(item.id)
+      // Paths outside the plan's history can reflect a manual move.
+      if (
+        saved &&
+        (saved.paths.includes(current) || current === stagedPath(item.id))
+      )
+        return granted.has(saved.volumeId)
+          ? [{ item, current, entry: saved }]
+          : []
+      const location = locate(current)
+      if (!location) return []
+      return [
+        { item, current, entry: { ...location, id: item.id, paths: [current] } },
+      ]
+    })
     const plannedRootPaths = new Set(previous.roots.flatMap((r) => r.paths))
     const pending = {
       volumeIds: [...volumeIds, ...renamed.map((v) => v.id)],
-      stagingRoot:
-        previous.stagingRoot ?? `/mnt/.startos-volume-rename-${randomUUID()}`,
+      stagingRoot,
       roots: [
         ...previous.roots.filter((r) => granted.has(r.volumeId)),
         ...roots.flatMap((root) => {
@@ -127,26 +144,16 @@ async function followRenamedVolumes(
           const location = locate(root.path)
           return location ? [{ ...location, paths: [root.path] }] : []
         }),
-      ].map((root) => ({
-        ...root,
-        paths: [
-          ...new Set([...root.paths, targetPath(root.volumeId, root.suffix)]),
-        ],
-      })),
-      series: [
-        ...previous.series.filter((s) => granted.has(s.volumeId)),
-        ...library.flatMap((item) => {
-          if (seriesIds.has(item.id)) return []
-          const location = locate(trim(item.path))
-          return location ? [{ ...location, id: item.id }] : []
-        }),
       ],
+      series: series.map(({ entry }) => entry),
     }
-    await storeJson.update(effects, (store) =>
-      store
-        ? { ...store, sharedVolumeNames: known, sharedVolumeRename: pending }
-        : null,
-    )
+    const savePending = () =>
+      storeJson.update(effects, (store) =>
+        store
+          ? { ...store, sharedVolumeNames: known, sharedVolumeRename: pending }
+          : null,
+      )
+    await savePending()
 
     const unavailable = volumes.filter(
       (v) => pending.volumeIds.includes(v.id) && !v.mounted,
@@ -158,29 +165,44 @@ async function followRenamedVolumes(
       return
     }
 
-    const targets = new Set(
-      pending.roots.map((root) => targetPath(root.volumeId, root.suffix)),
-    )
-    for (const path of targets)
-      if (!roots.some((root) => root.path === path))
+    const rememberPath = (paths: string[], path: string) => {
+      if (paths.includes(path)) return false
+      paths.push(path)
+      return true
+    }
+    const rootPaths = new Set(roots.map((root) => root.path))
+    const targets = new Set<string>()
+    for (const root of pending.roots) {
+      const path = targetPath(root.volumeId, root.suffix)
+      targets.add(path)
+      if (rememberPath(root.paths, path)) await savePending()
+      if (!rootPaths.has(path)) {
         await request('/rootfolder', 'POST', { path })
+        rootPaths.add(path)
+      }
+    }
 
-    const seriesTargets = new Map(
-      pending.series.map((s) => [s.id, targetPath(s.volumeId, s.suffix)]),
-    )
+    const oldPaths = new Set(pending.roots.flatMap((root) => root.paths))
+    // Sonarr rejects a series target that is still registered as a root folder.
+    for (const root of roots)
+      if (oldPaths.has(root.path) && !targets.has(root.path))
+        await request(`/rootfolder/${root.id}`, 'DELETE')
+
     const updatePath = (item: SeriesResource, path: string) =>
       request(`/series/${item.id}?moveFiles=false`, 'PUT', {
         ...item,
         path,
         rootFolderPath: undefined,
       })
-    const moves = library.flatMap((item) => {
-      const target = seriesTargets.get(item.id)
-      const current = trim(item.path)
-      return target === undefined || target === current
-        ? []
-        : [{ item, current, target }]
+    const moves = series.flatMap(({ item, current, entry }) => {
+      const target = targetPath(entry.volumeId, entry.suffix)
+      return target === current ? [] : [{ item, current, target, entry }]
     })
+    let newPaths = false
+    for (const { entry, target } of moves)
+      if (rememberPath(entry.paths, target)) newPaths = true
+    if (newPaths) await savePending()
+
     const targetsByPath = new Set(moves.map((move) => move.target))
     const blocksTarget = (path: string) => {
       for (let end = path.length; end > 0; end = path.lastIndexOf('/', end - 1))
@@ -189,25 +211,16 @@ async function followRenamedVolumes(
     }
     // Sonarr rejects targets at or above another series path.
     for (const { item, current } of moves)
-      if (blocksTarget(current))
-        await updatePath(item, `${pending.stagingRoot}/${item.id}`)
+      if (blocksTarget(current)) await updatePath(item, stagedPath(item.id))
 
     for (const { item, target } of moves.sort(
       (a, b) => a.target.length - b.target.length,
     ))
       await updatePath(item, target)
-
-    const oldPaths = new Set(pending.roots.flatMap((root) => root.paths))
-    for (const root of roots)
-      if (oldPaths.has(root.path) && !targets.has(root.path))
-        await request(`/rootfolder/${root.id}`, 'DELETE')
   }
 
-  const names = Object.fromEntries(volumes.map(({ id, name }) => [id, name]))
   if (
     state?.pending ||
-    volumeIds.length ||
-    renamed.length ||
     JSON.stringify(names) !== JSON.stringify(state?.names ?? {})
   )
     await storeJson.update(effects, (store) =>
