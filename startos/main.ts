@@ -30,6 +30,8 @@ import {
   nzbgetMountpoint,
   prowlarrMountpoint,
   reconcile,
+  SharedVolume,
+  sharedVolumePath,
   uiHostId,
   uiPort,
 } from './utils'
@@ -177,6 +179,19 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'sonarr-sub',
   )
 
+  // Every granted shared volume is mounted under its name. Granting, revoking,
+  // renaming or changing one re-runs main.
+  const granted = await sdk.getSharedVolumes(effects).const()
+  const sharedVolumes: SharedVolume[] = []
+  for (const { id, name, readonly } of granted) {
+    const outcome = await subcontainer.tryMountSharedVolume({
+      id,
+      mountpoint: sharedVolumePath(name),
+      readonly,
+    })
+    sharedVolumes.push({ id, name, mounted: outcome.kind === 'mounted' })
+  }
+
   const qbittorrentApiKey = qbittorrentAddress
     ? await FileHelper.string(
         `${await subcontainer.rootfs}${qbittorrentMountpoint}/api-key`,
@@ -258,6 +273,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
               credentials: nzbgetCredentials,
               address: nzbgetAddress,
             },
+            sharedVolumes,
           )
           return null
         },
@@ -321,4 +337,39 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: [],
     })
+    .addHealthCheck('shared-volumes', () =>
+      sharedVolumes.length
+        ? {
+            ready: {
+              display: i18n('Shared Volumes'),
+              // Decided when the volumes were mounted, so check once.
+              gracePeriod: 0,
+              trigger: async function* () {
+                yield
+              },
+              fn: () => {
+                const names = (mounted: boolean) =>
+                  sharedVolumes
+                    .filter((v) => v.mounted === mounted)
+                    .map((v) => v.name)
+                    .join(', ')
+                return names(false)
+                  ? {
+                      result: 'failure' as const,
+                      message: i18n('Not available: ${names}', {
+                        names: names(false),
+                      }),
+                    }
+                  : {
+                      result: 'success' as const,
+                      message: i18n('Available under /mnt/volumes: ${names}', {
+                        names: names(true),
+                      }),
+                    }
+              },
+            },
+            requires: [],
+          }
+        : null,
+    )
 })
