@@ -154,15 +154,10 @@ async function followRenamedVolumes(
         `Shared volume mount path changed: ${from} -> ${targetPath(id, '')}`,
       )
 
-    const unavailable = volumes.filter(
-      (v) => affectedIds.has(v.id) && !v.mounted,
+    // Another volume can reuse an offline volume's old path.
+    const unavailable = new Set(
+      volumes.filter((v) => affectedIds.has(v.id) && !v.mounted).map((v) => v.id),
     )
-    if (unavailable.length) {
-      console.warn(
-        `Shared-volume rename waits for: ${unavailable.map((v) => v.name).join(', ')}`,
-      )
-      return
-    }
 
     const rootIdsByPath = new Map(roots.map(({ path, id }) => [path, id]))
     const ownedRootIds = new Set(pending.roots.flatMap((root) => root.rootIds))
@@ -173,6 +168,7 @@ async function followRenamedVolumes(
       const existingId = rootIdsByPath.get(path)
       // A matching path does not transfer root ownership.
       if (existingId !== undefined && !ownedRootIds.has(existingId)) continue
+      if (existingId === undefined && unavailable.has(root.volumeId)) continue
       const id =
         existingId ??
         (await request<Located>('/rootfolder', 'POST', { path })).id
@@ -221,6 +217,16 @@ async function followRenamedVolumes(
       (a, b) => a.target.length - b.target.length,
     ))
       await updatePath(item, target)
+
+    if (unavailable.size) {
+      console.warn(
+        `Shared-volume rename waits for: ${volumes
+          .filter((v) => unavailable.has(v.id))
+          .map((v) => v.name)
+          .join(', ')}`,
+      )
+      return
+    }
   }
 
   if (

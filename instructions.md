@@ -42,7 +42,7 @@ A shared volume is a folder StartOS manages outside any one service — on your 
 Things to know:
 
 - **Each service needs its own access.** Sonarr only imports downloads from a volume it has been given itself.
-- **Renaming a volume in StartOS renames its folder.** Sonarr updates its root folders and series when it restarts, without moving media files. The affected volumes must be online, and Sonarr needs **Read/write** access to add a root folder at the new path. If a rename is interrupted, leave access in place and restart Sonarr to finish it. A path swap can show temporary series paths until then.
+- **Renaming a volume in StartOS renames its folder.** Sonarr updates its root folders and series when it restarts, without moving media files. Sonarr needs **Read/write** access to add a root folder at the new path. A volume renamed while offline gets its root folder once it is back; until then its series do not import. If a rename is interrupted, leave access in place and restart Sonarr to finish it. A path swap can show temporary series paths until then.
 - **Giving, changing, renaming or removing access restarts Sonarr**, which takes a few seconds.
 - **If a volume is offline** — an unplugged drive, a network share that is down — Sonarr keeps running, and the **Shared Volumes** health check names what is missing.
 - **Sonarr can show a "mounted read-only" warning** under **System → Status** even with **Read/write** access. The warning does not prevent imports on a writable volume.
