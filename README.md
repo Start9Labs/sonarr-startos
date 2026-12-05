@@ -80,7 +80,7 @@ Three volumes of its own, plus a read-write mount of each file manager the user 
 
 When a grant reuses the name of a still-granted volume being renamed, Sonarr initially runs without the reused mount. Once stale references are gone, StartOS restarts Sonarr with that mount, even if some new root folders still need to be added. An interrupted update leaves the reused mount unavailable until the next attempt removes the stale references.
 
-Series on an offline volume follow its new path and cannot import until the volume is back. Adding a new root waits for the volume to be mounted and needs a writable directory. When series paths conflict during a rename, their database references may temporarily point outside the shared volumes at `/mnt/.startos-volume-rename-<id>`. Revoking a volume drops its pending updates; any temporary series paths left behind need manual correction. A rename while Sonarr has no access is not followed. Import lists, the recycling bin and remote path mappings are not rewritten.
+Series on an offline volume follow its new path and cannot import until the volume is back. A new root needs a writable directory on a read/write mount. A rejected root creation leaves that root pending without blocking the other roots. When series paths conflict during a rename, their database references may temporarily point outside the shared volumes at `/mnt/.startos-volume-rename-<id>`. Revoking a volume drops its pending updates; any temporary series paths left behind need manual correction. A rename while Sonarr has no access is not followed. Import lists, the recycling bin and remote path mappings are not rewritten.
 
 ## File Models
 

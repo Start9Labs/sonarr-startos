@@ -60,9 +60,10 @@ export function hasConfiguredMediaStorage(
 }
 
 type NamedVolume = Pick<T.GrantedSharedVolume, 'id' | 'name'>
-export type SharedVolume = NamedVolume & {
-  mount: 'mounted' | 'unavailable' | 'held'
-}
+export type SharedVolume = NamedVolume &
+  Pick<T.GrantedSharedVolume, 'readonly'> & {
+    mount: 'mounted' | 'unavailable' | 'held'
+  }
 type RenameState = Pick<StoreType, 'sharedVolumeNames' | 'sharedVolumeRename'>
 
 type Located = { id: number; path: string }
@@ -253,35 +254,43 @@ export async function reconcileSharedVolumeNames(
 
     const rootIdsByPath = new Map(roots.map(({ path, id }) => [path, id]))
     const waitingForRoots = new Set<string>()
+    const failedRoots = new Map<string, unknown>()
     for (const { root, path } of rootTargets) {
-      const existingId = rootIdsByPath.get(path)
+      let id = rootIdsByPath.get(path)
       // A matching path does not transfer root ownership.
-      if (existingId !== undefined && !ownedRootIds.has(existingId)) continue
-      if (
-        existingId === undefined &&
-        granted.get(root.volumeId)?.mount !== 'mounted'
-      ) {
-        waitingForRoots.add(root.volumeId)
-        continue
+      if (id !== undefined && !ownedRootIds.has(id)) continue
+      if (id === undefined) {
+        const volume = granted.get(root.volumeId)!
+        if (volume.mount !== 'mounted' || volume.readonly) {
+          waitingForRoots.add(volume.name)
+          continue
+        }
+        if (failedRoots.has(path)) continue
+        try {
+          id = (await request<Located>('/rootfolder', 'POST', { path })).id
+        } catch (error) {
+          signal.throwIfAborted()
+          failedRoots.set(path, error)
+          continue
+        }
+        rootIdsByPath.set(path, id)
+        ownedRootIds.add(id)
       }
-      const id =
-        existingId ??
-        (await request<Located>('/rootfolder', 'POST', { path })).id
-      rootIdsByPath.set(path, id)
-      ownedRootIds.add(id)
       if (root.rootIds.includes(id)) continue
       root.rootIds.push(id)
       await saveRenameState(pending)
     }
-    if (waitingForRoots.size) {
+    if (waitingForRoots.size)
       console.warn(
-        `Shared-volume roots wait for: ${volumes
-          .filter(({ id }) => waitingForRoots.has(id))
-          .map(({ name }) => name)
-          .join(', ')}`,
+        `Shared-volume roots need writable mounts: ${[...waitingForRoots].join(', ')}`,
       )
-      return
-    }
+    if (failedRoots.size)
+      throw new Error(
+        `Could not register shared-volume roots:\n${[...failedRoots]
+          .map(([path, error]) => `${path}: ${String(error)}`)
+          .join('\n')}`,
+      )
+    if (waitingForRoots.size) return
   }
 
   if (

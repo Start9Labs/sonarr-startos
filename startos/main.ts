@@ -197,7 +197,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
             readonly,
           })
         ).kind
-    sharedVolumes.push({ id, name, mount })
+    sharedVolumes.push({ id, name, readonly, mount })
   }
 
   const qbittorrentApiKey = qbittorrentAddress
