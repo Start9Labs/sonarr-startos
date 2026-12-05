@@ -28,11 +28,13 @@ async function api<A>(
   path: string,
   method = 'GET',
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<A> {
   const res = await fetch(`${local}/api/v3${path}`, {
     method,
     headers: { 'X-Api-Key': apiKey, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   })
   const text = await res.text()
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text}`)
@@ -57,42 +59,78 @@ export function hasConfiguredMediaStorage(
   return fileManagers.length > 0 || grants.length > 0
 }
 
-export type SharedVolume = { id: string; name: string; mounted: boolean }
+type NamedVolume = Pick<T.GrantedSharedVolume, 'id' | 'name'>
+export type SharedVolume = NamedVolume & {
+  mount: 'mounted' | 'unavailable' | 'held'
+}
+type RenameState = Pick<StoreType, 'sharedVolumeNames' | 'sharedVolumeRename'>
 
 type Located = { id: number; path: string }
 type SeriesResource = Located & Record<string, unknown>
 
-// Retries preserve recorded volume ownership, even when names are reused.
-async function followRenamedVolumes(
-  effects: T.Effects,
-  request: ArrApi,
-  volumes: SharedVolume[],
+function renameSources(
+  state: RenameState | null,
+  volumes: readonly NamedVolume[],
 ) {
-  const state = await storeJson
-    .read((s) => ({
-      names: s.sharedVolumeNames,
-      pending: s.sharedVolumeRename,
-    }))
-    .once()
+  const renamed = volumes.flatMap(({ id, name }) => {
+    const oldName = state?.sharedVolumeNames[id]
+    return oldName !== undefined && oldName !== name
+      ? [{ id, name: oldName }]
+      : []
+  })
+  const granted = new Set(volumes.map((v) => v.id))
+  const saved = (state?.sharedVolumeRename?.unreconciledNames ?? []).filter(
+    ({ id }) => granted.has(id),
+  )
+  const unreconciledNames = [
+    ...saved,
+    ...renamed.filter(
+      ({ id, name }) => !saved.some((v) => v.id === id && v.name === name),
+    ),
+  ]
+  return { renamed, unreconciledNames }
+}
+
+export function heldSharedVolumeIds(
+  state: RenameState,
+  volumes: readonly NamedVolume[],
+) {
+  const { unreconciledNames } = renameSources(state, volumes)
+  return new Set(
+    volumes
+      .filter(({ id, name }) =>
+        unreconciledNames.some((v) => v.name === name && v.id !== id),
+      )
+      .map((v) => v.id),
+  )
+}
+
+// Retries preserve recorded volume ownership, even when names are reused.
+export async function reconcileSharedVolumeNames(
+  effects: T.Effects,
+  apiKey: string,
+  volumes: SharedVolume[],
+  signal: AbortSignal,
+) {
+  const request: ArrApi = (path, method, body) =>
+    api(apiKey, path, method, body, signal)
+  const state = await storeJson.read().once()
+  const { renamed, unreconciledNames } = renameSources(state, volumes)
   const granted = new Map(volumes.map((v) => [v.id, v]))
   const names = Object.fromEntries(volumes.map(({ id, name }) => [id, name]))
   const saveRenameState = (pending: StoreType['sharedVolumeRename']) =>
-    storeJson.update(effects, (store) =>
-      store
+    storeJson.update(effects, (store) => {
+      signal.throwIfAborted()
+      return store
         ? { ...store, sharedVolumeNames: names, sharedVolumeRename: pending }
-        : null,
-    )
-  const previous = state?.pending ?? {
+        : null
+    })
+  const previous = state?.sharedVolumeRename ?? {
     volumeIds: [],
     stagingRoot: null,
     roots: [],
     series: [],
   }
-  const renamed = volumes.flatMap(({ id, name }) => {
-    const previousName = state?.names[id]
-    if (previousName === undefined || previousName === name) return []
-    return [{ id, from: sharedVolumePath(previousName) }]
-  })
   const affectedIds = new Set([
     ...previous.volumeIds.filter((id) => granted.has(id)),
     ...renamed.map(({ id }) => id),
@@ -106,9 +144,11 @@ async function followRenamedVolumes(
     }))
     const library = await request<SeriesResource[]>('/series')
     const locate = (path: string) => {
-      for (const { id, from } of renamed)
+      for (const { id, name } of renamed) {
+        const from = sharedVolumePath(name)
         if (path === from || path.startsWith(`${from}/`))
           return { volumeId: id, suffix: path.slice(from.length) }
+      }
       return null
     }
     const targetPath = (volumeId: string, suffix: string) =>
@@ -137,6 +177,7 @@ async function followRenamedVolumes(
     const plannedRootIds = new Set(previous.roots.flatMap((r) => r.rootIds))
     const pending = {
       volumeIds: [...affectedIds],
+      unreconciledNames,
       stagingRoot,
       roots: [
         ...previous.roots.filter((r) => granted.has(r.volumeId)),
@@ -149,36 +190,17 @@ async function followRenamedVolumes(
       series: series.map(({ entry }) => entry),
     }
     await saveRenameState(pending)
-    for (const { id, from } of renamed)
+    for (const { id, name } of renamed)
       console.info(
-        `Shared volume mount path changed: ${from} -> ${targetPath(id, '')}`,
+        `Shared volume mount path changed: ${sharedVolumePath(name)} -> ${targetPath(id, '')}`,
       )
 
-    // Another volume can reuse an offline volume's old path.
-    const unavailable = new Set(
-      volumes.filter((v) => affectedIds.has(v.id) && !v.mounted).map((v) => v.id),
-    )
-
-    const rootIdsByPath = new Map(roots.map(({ path, id }) => [path, id]))
+    const rootTargets = pending.roots.map((root) => ({
+      root,
+      path: targetPath(root.volumeId, root.suffix),
+    }))
+    const targets = new Set(rootTargets.map(({ path }) => path))
     const ownedRootIds = new Set(pending.roots.flatMap((root) => root.rootIds))
-    const targets = new Set<string>()
-    for (const root of pending.roots) {
-      const path = targetPath(root.volumeId, root.suffix)
-      targets.add(path)
-      const existingId = rootIdsByPath.get(path)
-      // A matching path does not transfer root ownership.
-      if (existingId !== undefined && !ownedRootIds.has(existingId)) continue
-      if (existingId === undefined && unavailable.has(root.volumeId)) continue
-      const id =
-        existingId ??
-        (await request<Located>('/rootfolder', 'POST', { path })).id
-      rootIdsByPath.set(path, id)
-      ownedRootIds.add(id)
-      if (root.rootIds.includes(id)) continue
-      root.rootIds.push(id)
-      await saveRenameState(pending)
-    }
-
     // Sonarr rejects series targets registered as roots.
     for (const root of roots)
       if (ownedRootIds.has(root.id) && !targets.has(root.path))
@@ -218,11 +240,44 @@ async function followRenamedVolumes(
     ))
       await updatePath(item, target)
 
-    if (unavailable.size) {
+    if (pending.unreconciledNames.length) {
+      pending.unreconciledNames = []
+      await saveRenameState(pending)
+    }
+    // In-flight imports must not inherit newly released mounts.
+    if (volumes.some((v) => v.mount === 'held')) {
+      signal.throwIfAborted()
+      await effects.restart()
+      return
+    }
+
+    const rootIdsByPath = new Map(roots.map(({ path, id }) => [path, id]))
+    const waitingForRoots = new Set<string>()
+    for (const { root, path } of rootTargets) {
+      const existingId = rootIdsByPath.get(path)
+      // A matching path does not transfer root ownership.
+      if (existingId !== undefined && !ownedRootIds.has(existingId)) continue
+      if (
+        existingId === undefined &&
+        granted.get(root.volumeId)?.mount !== 'mounted'
+      ) {
+        waitingForRoots.add(root.volumeId)
+        continue
+      }
+      const id =
+        existingId ??
+        (await request<Located>('/rootfolder', 'POST', { path })).id
+      rootIdsByPath.set(path, id)
+      ownedRootIds.add(id)
+      if (root.rootIds.includes(id)) continue
+      root.rootIds.push(id)
+      await saveRenameState(pending)
+    }
+    if (waitingForRoots.size) {
       console.warn(
-        `Shared-volume rename waits for: ${volumes
-          .filter((v) => unavailable.has(v.id))
-          .map((v) => v.name)
+        `Shared-volume roots wait for: ${volumes
+          .filter(({ id }) => waitingForRoots.has(id))
+          .map(({ name }) => name)
           .join(', ')}`,
       )
       return
@@ -230,8 +285,8 @@ async function followRenamedVolumes(
   }
 
   if (
-    state?.pending ||
-    JSON.stringify(names) !== JSON.stringify(state?.names ?? {})
+    state?.sharedVolumeRename ||
+    JSON.stringify(names) !== JSON.stringify(state?.sharedVolumeNames ?? {})
   )
     await saveRenameState(null)
 }
@@ -250,7 +305,6 @@ export async function reconcile(
     credentials: { username: string; password: string } | null
     address: string | null
   },
-  sharedVolumes: SharedVolume[],
 ) {
   if (adminPassword && !(await canLogIn(adminPassword))) {
     const host = await api<object>(apiKey, '/config/host')
@@ -302,5 +356,4 @@ export async function reconcile(
     nzbgetClientId !== (store?.nzbgetClientId ?? null)
   )
     await storeJson.merge(effects, { qbittorrentClientId, nzbgetClientId })
-  await followRenamedVolumes(effects, request, sharedVolumes)
 }

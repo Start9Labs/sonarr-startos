@@ -16,6 +16,10 @@ const shape = z.looseObject({
   sharedVolumeRename: z
     .looseObject({
       volumeIds: z.array(z.string()),
+      // Reused names stay unmounted until Sonarr's stale references are gone.
+      unreconciledNames: z
+        .array(z.looseObject({ id: z.string(), name: z.string() }))
+        .default([]),
       stagingRoot: z.string(),
       roots: z.array(
         sharedVolumeLocation.extend({ rootIds: z.array(z.number()).default([]) }),

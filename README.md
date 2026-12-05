@@ -76,9 +76,11 @@ Three volumes of its own, plus a read-write mount of each file manager the user 
 
 **Shared volumes follow the same contract by name.** Every shared volume granted to Sonarr is mounted at `/mnt/volumes/<volume name>`, with nothing to select in Media Storage, and qBittorrent mounts each of its own grants at the same path. Grants do not pass through a dependency, so Sonarr and qBittorrent each need their own access to a volume; a download Sonarr cannot see is not imported. A volume that is offline at start (an unplugged drive, an unreachable share) leaves an empty read-only folder in its place and fails the Shared Volumes check; Sonarr runs, and root folders on it show as missing until it is back. NZBGet has no shared-volume support, so its downloads still arrive through a file manager.
 
-**A rename is followed.** Before writing to Sonarr's API, `reconcile` saves each affected root folder and series' volume ID and relative path. A retry leaves series that have been manually moved outside the tracked paths in place. The oneshot adds the new root folders, removes obsolete roots by Sonarr ID, and updates series paths without moving files. Reusing an old path does not make a root eligible for cleanup. If a creation response is lost, an unconfirmed root may need manual removal. The oneshot records the current volume names alongside the plan, so roots and series added while it waits can follow another rename. It clears the plan only after the updates succeed.
+**A rename is followed.** Before writing to Sonarr's API, `reconcile-shared-volume-names` saves each affected root folder and series' volume ID and relative path. A retry leaves series that have been manually moved outside the tracked paths in place. The oneshot removes obsolete roots by Sonarr ID and updates series paths without moving files before adding new roots. Reusing an old path does not make a root eligible for cleanup. If a creation response is lost, an unconfirmed root may need manual removal. The oneshot records the current volume names alongside the plan, so roots and series added while it waits can follow another rename. It clears the plan only after the updates succeed.
 
-A rename involving an offline volume still moves every series at once, including those on the offline volume, which point at its new path and fail to import until it is back; a volume that reuses the old name never receives them. Only root folders on an offline volume wait, with Sonarr running, for a start that finds it mounted. Sonarr's API requires a writable directory to add a root folder, so a rename that adds one cannot finish with a read-only grant. When series paths conflict during a rename, their database references may temporarily point outside the shared volumes at `/mnt/.startos-volume-rename-<id>`. Revoking a volume drops its pending updates; any temporary series paths left behind need manual correction. A rename while Sonarr has no access is not followed. Import lists, the recycling bin and remote path mappings are not rewritten.
+When a grant reuses the name of a still-granted volume being renamed, Sonarr initially runs without the reused mount. Once stale references are gone, StartOS restarts Sonarr with that mount, even if some new root folders still need to be added. An interrupted update leaves the reused mount unavailable until the next attempt removes the stale references.
+
+Series on an offline volume follow its new path and cannot import until the volume is back. Adding a new root waits for the volume to be mounted and needs a writable directory. When series paths conflict during a rename, their database references may temporarily point outside the shared volumes at `/mnt/.startos-volume-rename-<id>`. Revoking a volume drops its pending updates; any temporary series paths left behind need manual correction. A rename while Sonarr has no access is not followed. Import lists, the recycling bin and remote path mappings are not rewritten.
 
 ## File Models
 
@@ -86,7 +88,7 @@ Three models.
 
 | File                 | Format | Modelled                  | Written by                                        |
 | -------------------- | ------ | ------------------------- | ------------------------------------------------- |
-| `store.json`         | JSON   | Yes — `FileHelper.json`   | Install init (`apiKey`), the actions, `reconcile` |
+| `store.json`         | JSON   | Yes — `FileHelper.json`   | Install init (`apiKey`), actions, oneshots        |
 | `config.xml`         | XML    | Yes — `FileHelper.xml`    | Install init, then `setupMain` on every start     |
 | `api-key` (`public`) | text   | Yes — `FileHelper.string` | Every init, from `store.json` `apiKey`            |
 
@@ -95,8 +97,8 @@ Three models.
 | `apiKey`                 | Install                                  | 32 hex characters; also published as `api-key` on `public`                       |
 | `adminPassword`          | Set Admin Password                       | Plaintext, because Sonarr's API takes the password itself                        |
 | `mediaSources`           | Media Storage                            | `filebrowser`, `nextexplorer`, or both                                           |
-| `sharedVolumeNames`      | `reconcile`                              | Last observed name by granted volume ID                                          |
-| `sharedVolumeRename`     | `reconcile`                              | Pending volume IDs, suffixes, Sonarr root and series IDs, and series path history |
+| `sharedVolumeNames`      | `reconcile-shared-volume-names`          | Last observed name by granted volume ID                                          |
+| `sharedVolumeRename`     | `reconcile-shared-volume-names`          | Pending volume IDs, unreconciled names, root IDs, series paths and suffixes       |
 | `qbittorrentConnected`   | Connect qBittorrent                      | Whether qBittorrent is connected                                                 |
 | `qbittorrentClientId`    | `reconcile`                              | Sonarr's id for `qBittorrent (StartOS)`                                          |
 | `nzbgetConnected`        | Connect NZBGet                           | Whether NZBGet is connected                                                      |
@@ -220,9 +222,9 @@ Five actions, all available whether or not Sonarr is running. Each writes `store
 | Check          | Probes                                                                                 | Failure means                                              |
 | -------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | Web Interface  | `GET /ping` on port 8989                                                               | Sonarr is starting, migrating its database, or has crashed |
-| Shared Volumes | Whether each granted shared volume mounted at start; present only while one is granted | A granted volume is offline; the message names it          |
+| Shared Volumes | Whether each granted shared volume mounted at start; present only while one is granted | A granted volume is offline or its name is awaiting reconciliation |
 
-`/ping` answers without authentication. The `reconcile` oneshot has no check of its own; its errors are in the service log.
+`/ping` answers without authentication. The oneshots report errors in the service log.
 
 ## Backups and Restore
 
@@ -281,6 +283,6 @@ tasks:
   - { action: set-admin-password, severity: critical }
   - { action: media-storage, severity: critical }
 health_checks: [primary, shared-volumes]
-oneshots: [reconcile, prowlarr]
+oneshots: [reconcile, reconcile-shared-volume-names, prowlarr]
 api_key: 'store.json apiKey (startos volume); published as public api-key on every init; enforced into config.xml ApiKey on every start'
 ```

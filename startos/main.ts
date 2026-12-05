@@ -25,11 +25,13 @@ import { i18n } from './i18n'
 import { sdk } from './sdk'
 import {
   filebrowserMountpoint,
+  heldSharedVolumeIds,
   nextexplorerMountpoint,
   qbittorrentMountpoint,
   nzbgetMountpoint,
   prowlarrMountpoint,
   reconcile,
+  reconcileSharedVolumeNames,
   SharedVolume,
   sharedVolumePath,
   uiHostId,
@@ -179,17 +181,23 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'sonarr-sub',
   )
 
-  // Every granted shared volume is mounted under its name. Granting, revoking,
-  // renaming or changing one re-runs main.
+  // Grant and availability changes re-run main.
   const granted = await sdk.getSharedVolumes(effects).const()
+  const held = await storeJson
+    .read((s) => heldSharedVolumeIds(s, granted))
+    .once()
   const sharedVolumes: SharedVolume[] = []
   for (const { id, name, readonly } of granted) {
-    const outcome = await subcontainer.tryMountSharedVolume({
-      id,
-      mountpoint: sharedVolumePath(name),
-      readonly,
-    })
-    sharedVolumes.push({ id, name, mounted: outcome.kind === 'mounted' })
+    const mount = held?.has(id)
+      ? 'held'
+      : (
+          await subcontainer.tryMountSharedVolume({
+            id,
+            mountpoint: sharedVolumePath(name),
+            readonly,
+          })
+        ).kind
+    sharedVolumes.push({ id, name, mount })
   }
 
   const qbittorrentApiKey = qbittorrentAddress
@@ -273,7 +281,21 @@ export const main = sdk.setupMain(async ({ effects }) => {
               credentials: nzbgetCredentials,
               address: nzbgetAddress,
             },
+          )
+          return null
+        },
+      },
+      requires: ['primary'],
+    })
+    .addOneshot('reconcile-shared-volume-names', {
+      subcontainer: null,
+      exec: {
+        fn: async (_, signal) => {
+          await reconcileSharedVolumeNames(
+            effects,
+            store.apiKey,
             sharedVolumes,
+            signal,
           )
           return null
         },
@@ -350,7 +372,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
               fn: () => {
                 const names = (mounted: boolean) =>
                   sharedVolumes
-                    .filter((v) => v.mounted === mounted)
+                    .filter((v) => (v.mount === 'mounted') === mounted)
                     .map((v) => v.name)
                     .join(', ')
                 return names(false)
