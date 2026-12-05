@@ -11,7 +11,7 @@ const shape = z.looseObject({
   apiKey: z.string(),
   adminPassword: nullableString,
   mediaSources: z.array(z.enum(['filebrowser', 'nextexplorer'])).catch([]),
-  // New grants get an initial name; pending renames retain the previous name.
+  // Untracked paths use the last observed names; pending entries use volume IDs.
   sharedVolumeNames: z.record(z.string(), z.string()).catch({}),
   sharedVolumeRename: z
     .looseObject({

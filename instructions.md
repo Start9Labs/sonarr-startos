@@ -17,15 +17,16 @@
 
 ## Getting set up
 
-1. Install FileBrowser Quantum or NextExplorer, if you have neither. To use a StartOS shared volume instead, follow [Keeping your library on a shared volume](#keeping-your-library-on-a-shared-volume) in place of steps 1, 3 and 4.
+1. [Give Sonarr access to a shared volume](#keeping-your-library-on-a-shared-volume), or install FileBrowser Quantum or NextExplorer if you have neither.
 2. Run **Set Admin Password** and save the username and password it shows.
-3. Run **Media Storage** and choose FileBrowser Quantum, NextExplorer, or both.
-4. In qBittorrent or NZBGet, run **Set Download Location** and choose the same file manager. Sonarr can only import downloads it can see, and moves them fastest when they are on the same file manager as your library. Configure your news server in NZBGet if using Usenet.
+3. If using a file manager, run **Media Storage** and choose FileBrowser Quantum, NextExplorer, or both.
+4. If downloading to a file manager, run **Set Download Location** in qBittorrent or NZBGet and choose the same file manager. If using Usenet, choose a file manager for NZBGet downloads and configure your news server in NZBGet.
 5. Run **Connect qBittorrent**, **Connect NZBGet**, or both.
 6. If you use Prowlarr, run **Connect Prowlarr**. Indexers you add in Prowlarr then appear in Sonarr on their own.
 7. Start Sonarr, open the Web UI, and sign in.
-8. In your file manager, create a folder for your TV shows, such as `tv`.
+8. On the shared volume or in your file manager, create a folder for your TV shows, such as `tv`.
 9. In Sonarr, go to **Settings → Media Management → Root Folders → Add Root Folder** and pick that folder:
+   - Shared volume: `/mnt/volumes/<volume name>/tv`
    - FileBrowser Quantum: `/mnt/filebrowser/tv`
    - NextExplorer: `/mnt/nextexplorer/<location>/tv`, where `<location>` is one of NextExplorer's locations, such as `Files`
 10. Point a Jellyfin library at the same folder, then add shows in Sonarr with **Series → Add New**.
@@ -35,9 +36,8 @@
 A shared volume is a folder StartOS manages outside any one service — on your server's drive, an external drive, or a network share — so several services, and other devices, can use the same files. You can use one in place of a file manager:
 
 1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
-2. Give Sonarr **Read/write** access to it, either there or on this service's **Shared Volumes** tab, and give qBittorrent the same. There is nothing to choose in **Media Storage**.
-3. In qBittorrent, run **Set Download Location**, choose **Shared volume** and pick the same volume.
-4. In Sonarr, add the root folder `/mnt/volumes/<volume name>/tv`.
+2. Give Sonarr **Read/write** access to it, either there or on this service's **Shared Volumes** tab. There is nothing to choose in **Media Storage**.
+3. If using qBittorrent, give it **Read/write** access too. In qBittorrent, run **Set Download Location**, choose **Shared volume** and pick the same volume.
 
 Things to know:
 

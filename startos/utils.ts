@@ -5,7 +5,7 @@ import {
   downloadClientAddressFields,
   reconcileArrDownloadClient,
 } from 'nzbget-startos/startos/utils'
-import { storeJson } from './fileModels/store.json'
+import { storeJson, type StoreType } from './fileModels/store.json'
 
 export const uiPort = 8989
 export const uiHostId = 'ui-multi'
@@ -76,29 +76,30 @@ async function followRenamedVolumes(
     .once()
   const granted = new Map(volumes.map((v) => [v.id, v]))
   const names = Object.fromEntries(volumes.map(({ id, name }) => [id, name]))
-  const known = Object.fromEntries(
-    volumes.map(({ id, name }) => [id, state?.names[id] ?? name]),
-  )
+  const saveRenameState = (pending: StoreType['sharedVolumeRename']) =>
+    storeJson.update(effects, (store) =>
+      store
+        ? { ...store, sharedVolumeNames: names, sharedVolumeRename: pending }
+        : null,
+    )
   const previous = state?.pending ?? {
     volumeIds: [],
     stagingRoot: null,
     roots: [],
     series: [],
   }
-  const volumeIds = previous.volumeIds.filter((id) => granted.has(id))
   const renamed = volumes.flatMap(({ id, name }) => {
-    const previousName = known[id]
-    if (
-      previousName === undefined ||
-      previousName === name ||
-      volumeIds.includes(id)
-    )
-      return []
+    const previousName = state?.names[id]
+    if (previousName === undefined || previousName === name) return []
     return [{ id, from: sharedVolumePath(previousName) }]
   })
+  const affectedIds = new Set([
+    ...previous.volumeIds.filter((id) => granted.has(id)),
+    ...renamed.map(({ id }) => id),
+  ])
   const trim = (path: string) => path.replace(/\/+$/, '')
 
-  if (volumeIds.length || renamed.length) {
+  if (affectedIds.size) {
     const roots = (await request<Located[]>('/rootfolder')).map((root) => ({
       ...root,
       path: trim(root.path),
@@ -135,7 +136,7 @@ async function followRenamedVolumes(
     })
     const plannedRootIds = new Set(previous.roots.flatMap((r) => r.rootIds))
     const pending = {
-      volumeIds: [...volumeIds, ...renamed.map((v) => v.id)],
+      volumeIds: [...affectedIds],
       stagingRoot,
       roots: [
         ...previous.roots.filter((r) => granted.has(r.volumeId)),
@@ -147,16 +148,14 @@ async function followRenamedVolumes(
       ],
       series: series.map(({ entry }) => entry),
     }
-    const savePending = () =>
-      storeJson.update(effects, (store) =>
-        store
-          ? { ...store, sharedVolumeNames: known, sharedVolumeRename: pending }
-          : null,
+    await saveRenameState(pending)
+    for (const { id, from } of renamed)
+      console.info(
+        `Shared volume mount path changed: ${from} -> ${targetPath(id, '')}`,
       )
-    await savePending()
 
     const unavailable = volumes.filter(
-      (v) => pending.volumeIds.includes(v.id) && !v.mounted,
+      (v) => affectedIds.has(v.id) && !v.mounted,
     )
     if (unavailable.length) {
       console.warn(
@@ -181,7 +180,7 @@ async function followRenamedVolumes(
       ownedRootIds.add(id)
       if (root.rootIds.includes(id)) continue
       root.rootIds.push(id)
-      await savePending()
+      await saveRenameState(pending)
     }
 
     // Sonarr rejects series targets registered as roots.
@@ -206,7 +205,7 @@ async function followRenamedVolumes(
         newPaths = true
       }
     }
-    if (newPaths) await savePending()
+    if (newPaths) await saveRenameState(pending)
 
     const targetsByPath = new Set(moves.map((move) => move.target))
     const blocksTarget = (path: string) => {
@@ -228,18 +227,7 @@ async function followRenamedVolumes(
     state?.pending ||
     JSON.stringify(names) !== JSON.stringify(state?.names ?? {})
   )
-    await storeJson.update(effects, (store) =>
-      store
-        ? { ...store, sharedVolumeNames: names, sharedVolumeRename: null }
-        : null,
-    )
-  for (const { id, name } of volumes) {
-    const previousName = known[id]
-    if (previousName !== undefined && previousName !== name)
-      console.info(
-        `Shared volume renamed: ${sharedVolumePath(previousName)} -> ${sharedVolumePath(name)}`,
-      )
-  }
+    await saveRenameState(null)
 }
 
 export async function reconcile(
