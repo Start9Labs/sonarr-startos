@@ -172,7 +172,11 @@ export async function reconcileSharedVolumeNames(
       const location = locate(current)
       if (!location) return []
       return [
-        { item, current, entry: { ...location, id: item.id, paths: [current] } },
+        {
+          item,
+          current,
+          entry: { ...location, id: item.id, paths: [current] },
+        },
       ]
     })
     const plannedRootIds = new Set(previous.roots.flatMap((r) => r.rootIds))

@@ -22,7 +22,9 @@ const shape = z.looseObject({
         .default([]),
       stagingRoot: z.string(),
       roots: z.array(
-        sharedVolumeLocation.extend({ rootIds: z.array(z.number()).default([]) }),
+        sharedVolumeLocation.extend({
+          rootIds: z.array(z.number()).default([]),
+        }),
       ),
       series: z.array(
         sharedVolumeLocation.extend({
