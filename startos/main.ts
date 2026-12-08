@@ -113,7 +113,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     : null
 
   let mounts = sdk.Mounts.of().mountVolume({
-    volumeId: 'main',
+    volume: sdk.volumes.main,
     subpath: null,
     mountpoint: '/config',
     readonly: false,
