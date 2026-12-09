@@ -9,7 +9,7 @@
 > documentation is accurate and fully applicable — see the Documentation section of
 > `instructions.md` for links.
 
-[Sonarr](https://github.com/Sonarr/Sonarr) is a PVR for TV shows: it watches for new episodes of the series you follow, sends releases to a download client, and imports the finished files into a library. This package owns Sonarr's API key and admin login, closes the first-run "create a login" screen, manages optional qBittorrent and NZBGet download clients, registers itself with Prowlarr for indexer sync, publishes its API key for dependents, and keeps the library in FileBrowser Quantum or NextExplorer — the same place qBittorrent and NZBGet save to and Jellyfin reads from.
+[Sonarr](https://github.com/Sonarr/Sonarr) is a PVR for TV shows: it watches for new episodes of the series you follow, sends releases to a download client, and imports the finished files into a library. This package owns Sonarr's API key and admin login, closes the first-run "create a login" screen, manages optional qBittorrent and NZBGet download clients, registers itself with Prowlarr for indexer sync, publishes its API key for dependents, and keeps the library on StartOS shared volumes or in FileBrowser Quantum or NextExplorer.
 
 - **Upstream repo:** <https://github.com/Sonarr/Sonarr>
 - **Wrapper repo:** <https://github.com/Start9Labs/sonarr-startos>
@@ -58,20 +58,29 @@ The `reconcile` oneshot runs in the package's JavaScript context once `primary` 
 
 ## Volume and Data Layout
 
-Three volumes of its own, plus a read-write mount of each file manager the user selects and a read-only mount of each connected and installed download client's `public` volume.
+Three volumes of its own, plus a read-write mount of each file manager the user selects, every shared volume granted to it, and a read-only mount of each connected and installed download client's `public` volume.
 
-| Volume                 | Mount Point         | Purpose                                                                                                   |
-| ---------------------- | ------------------- | --------------------------------------------------------------------------------------------------------- |
-| `main`                 | `/config`           | `config.xml`, `sonarr.db`, `logs.db`, `MediaCover/`, `logs/`, and Sonarr's own scheduled database copies  |
-| `startos`              | not mounted         | `store.json`                                                                                              |
-| `public`               | not mounted         | `api-key`, for dependents to mount read-only                                                              |
-| `filebrowser` `data`   | `/mnt/filebrowser`  | TV library and downloads, when FileBrowser Quantum is selected                                            |
-| `nextexplorer` `data`  | `/mnt/nextexplorer` | TV library and downloads, when NextExplorer is selected; one directory per NextExplorer location          |
-| `qbittorrent` `public` | `/mnt/qbittorrent`  | Read-only, while connected; qBittorrent's Web API key, `api-key`                                          |
-| `nzbget` `public`      | `/mnt/nzbget`       | Read-only, while connected; NZBGet's restricted username and password, `credentials.json`                 |
-| `prowlarr` `public`    | `/mnt/prowlarr`     | Read-only while Prowlarr is installed and connected, undecided, or awaiting removal; Prowlarr's `api-key` |
+| Volume                 | Mount Point           | Purpose                                                                                                   |
+| ---------------------- | --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `main`                 | `/config`             | `config.xml`, `sonarr.db`, `logs.db`, `MediaCover/`, `logs/`, and Sonarr's own scheduled database copies  |
+| `startos`              | not mounted           | `store.json`                                                                                              |
+| `public`               | not mounted           | `api-key`, for dependents to mount read-only                                                              |
+| `filebrowser` `data`   | `/mnt/filebrowser`    | TV library and downloads, when FileBrowser Quantum is selected                                            |
+| `nextexplorer` `data`  | `/mnt/nextexplorer`   | TV library and downloads, when NextExplorer is selected; one directory per NextExplorer location          |
+| shared volumes         | `/mnt/volumes/<name>` | TV library and downloads; every shared volume granted to Sonarr, read-write or read-only as granted       |
+| `qbittorrent` `public` | `/mnt/qbittorrent`    | Read-only, while connected; qBittorrent's Web API key, `api-key`                                          |
+| `nzbget` `public`      | `/mnt/nzbget`         | Read-only, while connected; NZBGet's restricted username and password, `credentials.json`                 |
+| `prowlarr` `public`    | `/mnt/prowlarr`       | Read-only while Prowlarr is installed and connected, undecided, or awaiting removal; Prowlarr's `api-key` |
 
 **The mount points are a contract with qBittorrent, NZBGet and Jellyfin.** qBittorrent and NZBGet mount the same volumes at the same paths, so a path either reports for a finished download is the path Sonarr sees: no remote path mapping is needed, and a root folder on the same volume as the download lets Sonarr hardlink instead of copy. Changing either mount point breaks that.
+
+**Shared volumes follow the same contract by name.** Sonarr mounts each granted shared volume at `/mnt/volumes/<volume name>`, with nothing to select in Media Storage. qBittorrent and NZBGet use the same paths when downloading to shared volumes. Grants do not pass through a dependency: Sonarr and the download client each need access to the volume. A volume that is offline at start (an unplugged drive, an unreachable share) leaves an empty read-only folder in its place and fails the Shared Volumes check; Sonarr runs, and root folders on it show as missing until it is back.
+
+**A rename is followed.** Before writing to Sonarr's API, `reconcile-shared-volume-names` saves each affected root folder and series' volume ID and relative path. A retry leaves series that have been manually moved outside the tracked paths in place. The oneshot removes obsolete roots by Sonarr ID and updates series paths without moving files before adding new roots. Reusing an old path does not make a root eligible for cleanup. If a creation response is lost, an unconfirmed root may need manual removal. The oneshot records the current volume names alongside the plan, so roots and series added while it waits can follow another rename. It clears the plan only after the updates succeed.
+
+When a grant reuses the name of a still-granted volume being renamed, Sonarr initially runs without the reused mount. Once stale references are gone, StartOS restarts Sonarr with that mount, even if some new root folders still need to be added. An interrupted update leaves the reused mount unavailable until the next attempt removes the stale references.
+
+Series on an offline volume follow its new path and cannot import until the volume is back. A new root needs a writable directory on a read/write mount. A rejected root creation leaves that root pending without blocking the other roots. When series paths conflict during a rename, their database references may temporarily point outside the shared volumes at `/mnt/.startos-volume-rename-<id>`. Revoking a volume drops its pending updates; any temporary series paths left behind need manual correction. A rename while Sonarr has no access is not followed. Import lists, the recycling bin and remote path mappings are not rewritten.
 
 ## File Models
 
@@ -79,23 +88,25 @@ Three models.
 
 | File                 | Format | Modelled                  | Written by                                        |
 | -------------------- | ------ | ------------------------- | ------------------------------------------------- |
-| `store.json`         | JSON   | Yes — `FileHelper.json`   | Install init (`apiKey`), the actions, `reconcile` |
+| `store.json`         | JSON   | Yes — `FileHelper.json`   | Install init (`apiKey`), actions, oneshots        |
 | `config.xml`         | XML    | Yes — `FileHelper.xml`    | Install init, then `setupMain` on every start     |
 | `api-key` (`public`) | text   | Yes — `FileHelper.string` | Every init, from `store.json` `apiKey`            |
 
-| `store.json` key         | Set by                                   | Notes                                                      |
-| ------------------------ | ---------------------------------------- | ---------------------------------------------------------- |
-| `apiKey`                 | Install                                  | 32 hex characters; also published as `api-key` on `public` |
-| `adminPassword`          | Set Admin Password                       | Plaintext, because Sonarr's API takes the password itself  |
-| `mediaSources`           | Media Storage                            | `filebrowser`, `nextexplorer`, or both                     |
-| `qbittorrentConnected`   | Connect qBittorrent                      | Whether qBittorrent is connected                           |
-| `qbittorrentClientId`    | `reconcile`                              | Sonarr's id for `qBittorrent (StartOS)`                    |
-| `nzbgetConnected`        | Connect NZBGet                           | Whether NZBGet is connected                                |
-| `nzbgetClientId`         | `reconcile`                              | Sonarr's id for `NZBGet (StartOS)`                         |
-| `prowlarrConnected`      | Connect Prowlarr, the `prowlarr` oneshot | Whether Prowlarr syncs to Sonarr; `null` until decided     |
-| `prowlarrAppId`          | the `prowlarr` oneshot                   | Prowlarr's id for `Sonarr (StartOS)`                       |
-| `prowlarrLegacyPending`  | Install, the `prowlarr` oneshot          | Legacy ownership awaiting handoff; false on fresh installs |
-| `prowlarrRemovalPending` | Connect Prowlarr, the `prowlarr` oneshot | Disconnect awaiting reconciliation, even without an id     |
+| `store.json` key         | Set by                                   | Notes                                                                            |
+| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------------- |
+| `apiKey`                 | Install                                  | 32 hex characters; also published as `api-key` on `public`                       |
+| `adminPassword`          | Set Admin Password                       | Plaintext, because Sonarr's API takes the password itself                        |
+| `mediaSources`           | Media Storage                            | `filebrowser`, `nextexplorer`, or both                                           |
+| `sharedVolumeNames`      | `reconcile-shared-volume-names`          | Last observed name by granted volume ID                                          |
+| `sharedVolumeRename`     | `reconcile-shared-volume-names`          | Pending volume IDs, unreconciled names, root IDs, series paths and suffixes       |
+| `qbittorrentConnected`   | Connect qBittorrent                      | Whether qBittorrent is connected                                                 |
+| `qbittorrentClientId`    | `reconcile`                              | Sonarr's id for `qBittorrent (StartOS)`                                          |
+| `nzbgetConnected`        | Connect NZBGet                           | Whether NZBGet is connected                                                      |
+| `nzbgetClientId`         | `reconcile`                              | Sonarr's id for `NZBGet (StartOS)`                                               |
+| `prowlarrConnected`      | Connect Prowlarr, the `prowlarr` oneshot | Whether Prowlarr syncs to Sonarr; `null` until decided                           |
+| `prowlarrAppId`          | the `prowlarr` oneshot                   | Prowlarr's id for `Sonarr (StartOS)`                                             |
+| `prowlarrLegacyPending`  | Install, the `prowlarr` oneshot          | Legacy ownership awaiting handoff; false on fresh installs                       |
+| `prowlarrRemovalPending` | Connect Prowlarr, the `prowlarr` oneshot | Disconnect awaiting reconciliation, even without an id                           |
 
 `config.xml` is Sonarr's own file and Sonarr rewrites it whenever settings are saved. The package writes only these keys:
 
@@ -154,7 +165,7 @@ The host id is `ui-multi` and the internal port 8989; dependents resolve Sonarr'
 
 ## Installation and First-Run Flow
 
-Install generates the API key, seeds `config.xml`, and raises two critical tasks: Set Admin Password and Media Storage. Sonarr does not start until both are done.
+Install generates the API key, seeds `config.xml`, and raises two critical tasks: Set Admin Password and Media Storage. Sonarr does not start until both are done; granting Sonarr a shared volume clears the Media Storage task without running it.
 
 After that: connect qBittorrent or NZBGet, create a root folder, and add indexers, by hand or by running Connect Prowlarr. `instructions.md` walks through it.
 
@@ -176,6 +187,7 @@ Five actions, all available whether or not Sonarr is running. Each writes `store
 - **What it changes:** `mediaSources` in `store.json`, which decides the mounts and which dependencies are declared.
 - **Cost:** a restart.
 - **Repeat safety:** safe. Dropping a file manager unmounts it; root folders on it go missing in Sonarr until it is selected again, and nothing on disk is touched.
+- **Shared volumes** are not chosen here. The selection may be left empty once Sonarr has access to a shared volume.
 
 ### Connect qBittorrent / Disconnect qBittorrent
 
@@ -186,7 +198,7 @@ Five actions, all available whether or not Sonarr is running. Each writes `store
 
 ### Connect NZBGet / Disconnect NZBGet
 
-- **When:** once, to connect; again to disconnect. Nothing to redo when NZBGet's admin password changes. Completed downloads are importable only from a file manager also selected in Media Storage.
+- **When:** once, to connect; again to disconnect. Nothing to redo when NZBGet's admin password changes.
 - **What it changes:** toggles `nzbgetConnected` in `store.json`, which declares the dependency, mounts NZBGet's `public` volume while NZBGet is installed, and has `reconcile` create, update or delete `NZBGet (StartOS)`. The package reapplies its name, enabled state, host, port, SSL flag, username and password using NZBGet's restricted login, not its admin password. Creation seeds the `sonarr` category defined by NZBGet; later category changes remain user-owned.
 - **Cost:** a restart.
 - **Repeat safety:** repeating the action reverses selection; repeated reconciliation reuses the one package-managed client. Disconnecting leaves the qBittorrent client and manually added clients with other names untouched.
@@ -200,31 +212,34 @@ Five actions, all available whether or not Sonarr is running. Each writes `store
 
 ## Tasks
 
-| Task               | Raised when                 | Severity | Cleared by         |
-| ------------------ | --------------------------- | -------- | ------------------ |
-| Set Admin Password | No password in `store.json` | critical | Running the action |
-| Media Storage      | No file manager selected    | critical | Running the action |
+| Task               | Raised when                                           | Severity | Cleared by                                      |
+| ------------------ | ----------------------------------------------------- | -------- | ----------------------------------------------- |
+| Set Admin Password | No password in `store.json`                           | critical | Running the action                              |
+| Media Storage      | No file manager selected and no shared volume granted | critical | Running the action, or granting a shared volume |
 
 ## Health Checks
 
-| Check         | Probes                   | Failure means                                              |
-| ------------- | ------------------------ | ---------------------------------------------------------- |
-| Web Interface | `GET /ping` on port 8989 | Sonarr is starting, migrating its database, or has crashed |
+| Check          | Probes                                                                                 | Failure means                                              |
+| -------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Web Interface  | `GET /ping` on port 8989                                                               | Sonarr is starting, migrating its database, or has crashed |
+| Shared Volumes | Whether each granted shared volume mounted at start; present only while one is granted | A granted volume is offline or its name is awaiting reconciliation |
 
-`/ping` answers without authentication. The `reconcile` oneshot has no check of its own; its errors are in the service log.
+`/ping` answers without authentication. The oneshots report errors in the service log.
 
 ## Backups and Restore
 
 The `startos` and `main` volumes, excluding `MediaCover/` (poster and fanart cache, re-downloaded), `logs/`, `logs.db`, and `Backups/` (Sonarr's own scheduled database copies, which the StartOS backup already covers). Sonarr is stopped during the backup, so `sonarr.db` is copied quiescent. The `public` volume is not backed up; init rewrites `api-key` from `store.json`.
 
-The episode files themselves live in FileBrowser Quantum or NextExplorer and are backed up with that service, not this one. A restore brings back the library database, settings, download clients, the API key and the admin password; restore the file manager too, or Sonarr's root folders point at episodes that are not there. The next start reconciles each managed download client with its downloader's live address and credentials.
+The episode files themselves live in a shared volume, FileBrowser Quantum or NextExplorer and are backed up with it, not with this service: a shared volume is its own item in a StartOS backup, and a restored one is a new volume that has to be granted again. A restore brings back the library database, settings, download clients, the API key and the admin password; restore the file manager too, or Sonarr's root folders point at episodes that are not there. The next start reconciles each managed download client with its downloader's live address and credentials.
 
 ## Limitations and Differences
 
 1. **Authentication cannot be turned off.** The package always applies Forms login with user `admin` on start; a different username or method set in the UI is reverted.
 2. **The API key is fixed by the package.** Regenerating it in the UI lasts only until the next start.
-3. **No local media storage.** Episodes go to FileBrowser Quantum or NextExplorer; Sonarr's own volume holds only its configuration.
+3. **No local media storage.** Episodes go to a shared volume, FileBrowser Quantum or NextExplorer; Sonarr's own volume holds only its configuration.
 4. **The `qBittorrent (StartOS)` and `NZBGet (StartOS)` clients' name, enabled state, host, port, SSL, username and password, and qBittorrent's API key, are reset on every start.** Their other settings, such as the category, are yours.
+5. **Sonarr can report a read/write shared volume as read-only.** **System → Status** reads the read-only placeholder mounted beneath the volume, not the grant. This warning does not prevent imports or renames on a writable volume.
+6. **Shared volumes need StartOS 0.4.3 or later**, which this package requires.
 
 ---
 
@@ -245,6 +260,7 @@ dependency_mounts:
   nextexplorer: '/mnt/nextexplorer (read-write)'
   qbittorrent: '/mnt/qbittorrent (public, read-only)'
   nzbget: '/mnt/nzbget (public, read-only)'
+shared_volumes: '/mnt/volumes/<name>, every granted one, read-write or read-only as granted'
 file_models: [store.json, config.xml, public/api-key]
 startos_managed_env_vars: [PUID, PGID, TZ]
 dependencies:
@@ -266,7 +282,7 @@ actions:
 tasks:
   - { action: set-admin-password, severity: critical }
   - { action: media-storage, severity: critical }
-health_checks: [primary]
-oneshots: [reconcile, prowlarr]
+health_checks: [primary, shared-volumes]
+oneshots: [reconcile, reconcile-shared-volume-names, prowlarr]
 api_key: 'store.json apiKey (startos volume); published as public api-key on every init; enforced into config.xml ApiKey on every start'
 ```

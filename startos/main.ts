@@ -25,11 +25,15 @@ import { i18n } from './i18n'
 import { sdk } from './sdk'
 import {
   filebrowserMountpoint,
+  heldSharedVolumeIds,
   nextexplorerMountpoint,
   qbittorrentMountpoint,
   nzbgetMountpoint,
   prowlarrMountpoint,
   reconcile,
+  reconcileSharedVolumeNames,
+  SharedVolume,
+  sharedVolumePath,
   uiHostId,
   uiPort,
 } from './utils'
@@ -109,7 +113,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     : null
 
   let mounts = sdk.Mounts.of().mountVolume({
-    volumeId: 'main',
+    volume: sdk.volumes.main,
     subpath: null,
     mountpoint: '/config',
     readonly: false,
@@ -176,6 +180,25 @@ export const main = sdk.setupMain(async ({ effects }) => {
     mounts,
     'sonarr-sub',
   )
+
+  // Grant and availability changes re-run main.
+  const granted = await sdk.getSharedVolumes(effects).const()
+  const held = await storeJson
+    .read((s) => heldSharedVolumeIds(s, granted))
+    .once()
+  const sharedVolumes: SharedVolume[] = []
+  for (const { id, name, readonly } of granted) {
+    const mount = held?.has(id)
+      ? 'held'
+      : (
+          await subcontainer.tryMountSharedVolume({
+            id,
+            mountpoint: sharedVolumePath(name),
+            readonly,
+          })
+        ).kind
+    sharedVolumes.push({ id, name, readonly, mount })
+  }
 
   const qbittorrentApiKey = qbittorrentAddress
     ? await FileHelper.string(
@@ -264,6 +287,21 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: ['primary'],
     })
+    .addOneshot('reconcile-shared-volume-names', {
+      subcontainer: null,
+      exec: {
+        fn: async (_, signal) => {
+          await reconcileSharedVolumeNames(
+            effects,
+            store.apiKey,
+            sharedVolumes,
+            signal,
+          )
+          return null
+        },
+      },
+      requires: ['primary'],
+    })
     .addOneshot('prowlarr', {
       subcontainer: null,
       exec: {
@@ -321,4 +359,39 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: [],
     })
+    .addHealthCheck('shared-volumes', () =>
+      sharedVolumes.length
+        ? {
+            ready: {
+              display: i18n('Shared Volumes'),
+              // Decided when the volumes were mounted, so check once.
+              gracePeriod: 0,
+              trigger: async function* () {
+                yield
+              },
+              fn: () => {
+                const names = (mounted: boolean) =>
+                  sharedVolumes
+                    .filter((v) => (v.mount === 'mounted') === mounted)
+                    .map((v) => v.name)
+                    .join(', ')
+                return names(false)
+                  ? {
+                      result: 'failure' as const,
+                      message: i18n('Not available: ${names}', {
+                        names: names(false),
+                      }),
+                    }
+                  : {
+                      result: 'success' as const,
+                      message: i18n('Available under /mnt/volumes: ${names}', {
+                        names: names(true),
+                      }),
+                    }
+              },
+            },
+            requires: [],
+          }
+        : null,
+    )
 })
