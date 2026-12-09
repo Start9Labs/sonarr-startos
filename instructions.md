@@ -19,8 +19,8 @@
 
 1. [Give Sonarr access to a shared volume](#keeping-your-library-on-a-shared-volume), or install FileBrowser Quantum or NextExplorer if you have neither.
 2. Run **Set Admin Password** and save the username and password it shows.
-3. If using a file manager, run **Media Storage** and choose FileBrowser Quantum, NextExplorer, or both.
-4. If downloading to a file manager, run **Set Download Location** in qBittorrent or NZBGet and choose the same file manager. If using Usenet, choose a file manager for NZBGet downloads and configure your news server in NZBGet.
+3. If using file managers for your library or downloads, run **Media Storage** and select the ones Sonarr needs.
+4. If downloading to a file manager, run **Set Download Location** in qBittorrent or NZBGet and choose the same file manager. If you use NZBGet, configure your news server there.
 5. Run **Connect qBittorrent**, **Connect NZBGet**, or both.
 6. If you use Prowlarr, run **Connect Prowlarr**. Indexers you add in Prowlarr then appear in Sonarr on their own.
 7. Start Sonarr, open the Web UI, and sign in.
@@ -36,8 +36,8 @@
 A shared volume is a folder StartOS manages outside any one service — on your server's drive, an external drive, or a network share — so several services, and other devices, can use the same files. You can use one in place of a file manager:
 
 1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
-2. Give Sonarr **Read/write** access to it, either there or on this service's **Shared Volumes** tab. There is nothing to choose in **Media Storage**.
-3. If using qBittorrent, give it **Read/write** access too. In qBittorrent, run **Set Download Location**, choose **Shared volume** and pick the same volume.
+2. Give Sonarr **Read/write** access to it, either there or on this service's **Shared Volumes** tab. Shared volumes are not selected in **Media Storage**.
+3. To download to the same volume, give qBittorrent or NZBGet **Read/write** access too. In the download client's **Set Download Location** action, choose that volume. If the action does not offer shared volumes, choose a file manager for downloads and select it in Sonarr's **Media Storage** action.
 
 Things to know:
 
