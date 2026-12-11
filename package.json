@@ -1,12 +1,12 @@
 {
   "name": "sonarr-startos",
   "dependencies": {
-    "@start9labs/start-sdk": "5.0.0",
-    "nzbget-startos": "github:Start9Labs/nzbget-startos#next",
+    "@start9labs/start-sdk": "5.0.1",
     "filebrowser-quantum-startos": "github:Start9Labs/filebrowser-quantum-startos#next",
     "nextexplorer-startos": "github:Start9Labs/nextexplorer-startos#next",
-    "qbittorrent-startos": "github:Start9Labs/qbittorrent-startos#next",
-    "prowlarr-startos": "github:Start9Labs/prowlarr-startos#next"
+    "nzbget-startos": "github:Start9Labs/nzbget-startos#next",
+    "prowlarr-startos": "github:Start9Labs/prowlarr-startos#next",
+    "qbittorrent-startos": "github:Start9Labs/qbittorrent-startos#next"
   },
   "overrides": {
     "@start9labs/start-sdk": "$@start9labs/start-sdk"
