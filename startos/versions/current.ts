@@ -1,13 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '4.0.20.3014:15',
+  version: '4.0.20.3014:16',
   releaseNotes: {
-    en_US: 'Maintenance release with no user-visible changes.',
-    es_ES: 'Versión de mantenimiento sin cambios visibles para el usuario.',
-    de_DE: 'Wartungsversion ohne für Nutzer sichtbare Änderungen.',
-    pl_PL: 'Wydanie konserwacyjne bez zmian widocznych dla użytkownika.',
-    fr_FR: 'Version de maintenance sans changement visible pour l’utilisateur.',
+    en_US:
+      'Rebuilt on an updated LinuxServer image of Sonarr 4.0.20.3014 with refreshed system packages; Sonarr itself is unchanged.',
+    es_ES:
+      'Reconstruido sobre una imagen actualizada de LinuxServer de Sonarr 4.0.20.3014 con paquetes del sistema renovados; Sonarr no cambia.',
+    de_DE:
+      'Neu erstellt auf einem aktualisierten LinuxServer-Image von Sonarr 4.0.20.3014 mit aufgefrischten Systempaketen; Sonarr selbst ist unverändert.',
+    pl_PL:
+      'Przebudowano na zaktualizowanym obrazie LinuxServer Sonarr 4.0.20.3014 z odświeżonymi pakietami systemowymi; sam Sonarr się nie zmienia.',
+    fr_FR:
+      'Reconstruit sur une image LinuxServer mise à jour de Sonarr 4.0.20.3014 avec des paquets système actualisés ; Sonarr lui-même est inchangé.',
   },
   migrations: { up: async () => {}, down: IMPOSSIBLE },
 })

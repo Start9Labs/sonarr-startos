@@ -14,7 +14,7 @@ export const manifest = setupManifest({
   sharedVolumes: true,
   images: {
     sonarr: {
-      source: { dockerTag: 'lscr.io/linuxserver/sonarr:4.0.20.3014-ls8' },
+      source: { dockerTag: 'lscr.io/linuxserver/sonarr:4.0.20.3014-ls9' },
       arch: ['x86_64', 'aarch64'],
     },
   },
