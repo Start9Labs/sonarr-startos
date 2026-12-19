@@ -16,9 +16,7 @@ export const nextexplorerMountpoint = '/mnt/nextexplorer'
 export const qbittorrentMountpoint = '/mnt/qbittorrent'
 export const nzbgetMountpoint = '/mnt/nzbget'
 export const prowlarrMountpoint = '/mnt/prowlarr'
-// Every granted shared volume is mounted here under its name. qBittorrent and
-// the other *arr packages use the same path, which is what lets one of them
-// open a file by the path another recorded.
+// Must match qBittorrent's and NZBGet's shared-volume mount path.
 export const sharedVolumePath = (name: string) => `/mnt/volumes/${name}`
 
 const local = `http://127.0.0.1:${uiPort}`

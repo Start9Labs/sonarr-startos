@@ -11,7 +11,7 @@ export const connectNzbget = sdk.Action.withoutInput(
     return {
       name: connected ? i18n('Disconnect NZBGet') : i18n('Connect NZBGet'),
       description: i18n(
-        'Manage the NZBGet download client. Changing the connection restarts the service; select the same shared storage for imports.',
+        'Manage the NZBGet download client. Changing the connection restarts the service.',
       ),
       warning: connected
         ? i18n('Removes only the NZBGet (StartOS) download client.')

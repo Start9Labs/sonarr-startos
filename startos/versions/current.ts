@@ -1,18 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '4.0.20.3014:16',
+  version: '4.0.20.3014:18',
   releaseNotes: {
     en_US:
-      'Rebuilt on an updated LinuxServer image of Sonarr 4.0.20.3014 with refreshed system packages; Sonarr itself is unchanged.',
+      'Updated the instructions: NZBGet can download to a shared volume that Sonarr imports from.',
     es_ES:
-      'Reconstruido sobre una imagen actualizada de LinuxServer de Sonarr 4.0.20.3014 con paquetes del sistema renovados; Sonarr no cambia.',
+      'Instrucciones actualizadas: NZBGet puede descargar en un volumen compartido desde el que importa Sonarr.',
     de_DE:
-      'Neu erstellt auf einem aktualisierten LinuxServer-Image von Sonarr 4.0.20.3014 mit aufgefrischten Systempaketen; Sonarr selbst ist unverändert.',
+      'Anleitung aktualisiert: NZBGet kann auf ein freigegebenes Volume herunterladen, aus dem Sonarr importiert.',
     pl_PL:
-      'Przebudowano na zaktualizowanym obrazie LinuxServer Sonarr 4.0.20.3014 z odświeżonymi pakietami systemowymi; sam Sonarr się nie zmienia.',
+      'Zaktualizowano instrukcje: NZBGet może pobierać na wolumin współdzielony, z którego importuje Sonarr.',
     fr_FR:
-      'Reconstruit sur une image LinuxServer mise à jour de Sonarr 4.0.20.3014 avec des paquets système actualisés ; Sonarr lui-même est inchangé.',
+      'Instructions mises à jour : NZBGet peut télécharger vers un volume partagé depuis lequel Sonarr importe.',
   },
   migrations: { up: async () => {}, down: IMPOSSIBLE },
 })

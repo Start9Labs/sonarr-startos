@@ -20,8 +20,8 @@
 1. [Give Sonarr access to a shared volume](#keeping-your-library-on-a-shared-volume), or install FileBrowser Quantum or NextExplorer if you have neither.
 2. Run **Set Admin Password** and save the username and password it shows.
 3. If using file managers for your library or downloads, run **Media Storage** and select the ones Sonarr needs.
-4. If downloading to a file manager, run **Set Download Location** in qBittorrent or NZBGet and choose the same file manager. If you use NZBGet, configure your news server there.
-5. Run **Connect qBittorrent**, **Connect NZBGet**, or both.
+4. If downloading to a file manager, run **Set Download Location** in qBittorrent or NZBGet and choose the same file manager.
+5. Run **Connect qBittorrent**, **Connect NZBGet**, or both. If you use NZBGet, configure your news server there.
 6. If you use Prowlarr, run **Connect Prowlarr**. Indexers you add in Prowlarr then appear in Sonarr on their own.
 7. Start Sonarr, open the Web UI, and sign in.
 8. On the shared volume or in your file manager, create a folder for your TV shows, such as `tv`.
@@ -37,7 +37,7 @@ A shared volume is a folder StartOS manages outside any one service — on your 
 
 1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
 2. Give Sonarr **Read/write** access to it, either there or on this service's **Shared Volumes** tab. Shared volumes are not selected in **Media Storage**.
-3. To download to the same volume, give qBittorrent or NZBGet **Read/write** access too. In the download client's **Set Download Location** action, choose that volume. If the action does not offer shared volumes, choose a file manager for downloads and select it in Sonarr's **Media Storage** action.
+3. If you use qBittorrent or NZBGet, give it **Read/write** access too, then run its **Set Download Location** action, choose **Shared volume** and pick the same volume. If the action has no **Shared volume** option, update the download client first.
 
 Things to know:
 

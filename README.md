@@ -86,27 +86,27 @@ Series on an offline volume follow its new path and cannot import until the volu
 
 Three models.
 
-| File                 | Format | Modelled                  | Written by                                        |
-| -------------------- | ------ | ------------------------- | ------------------------------------------------- |
-| `store.json`         | JSON   | Yes — `FileHelper.json`   | Install init (`apiKey`), actions, oneshots        |
-| `config.xml`         | XML    | Yes — `FileHelper.xml`    | Install init, then `setupMain` on every start     |
-| `api-key` (`public`) | text   | Yes — `FileHelper.string` | Every init, from `store.json` `apiKey`            |
+| File                 | Format | Modelled                  | Written by                                    |
+| -------------------- | ------ | ------------------------- | --------------------------------------------- |
+| `store.json`         | JSON   | Yes — `FileHelper.json`   | Install init (`apiKey`), actions, oneshots    |
+| `config.xml`         | XML    | Yes — `FileHelper.xml`    | Install init, then `setupMain` on every start |
+| `api-key` (`public`) | text   | Yes — `FileHelper.string` | Every init, from `store.json` `apiKey`        |
 
-| `store.json` key         | Set by                                   | Notes                                                                            |
-| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------------- |
-| `apiKey`                 | Install                                  | 32 hex characters; also published as `api-key` on `public`                       |
-| `adminPassword`          | Set Admin Password                       | Plaintext, because Sonarr's API takes the password itself                        |
-| `mediaSources`           | Media Storage                            | `filebrowser`, `nextexplorer`, or both                                           |
-| `sharedVolumeNames`      | `reconcile-shared-volume-names`          | Last observed name by granted volume ID                                          |
-| `sharedVolumeRename`     | `reconcile-shared-volume-names`          | Pending volume IDs, unreconciled names, root IDs, series paths and suffixes       |
-| `qbittorrentConnected`   | Connect qBittorrent                      | Whether qBittorrent is connected                                                 |
-| `qbittorrentClientId`    | `reconcile`                              | Sonarr's id for `qBittorrent (StartOS)`                                          |
-| `nzbgetConnected`        | Connect NZBGet                           | Whether NZBGet is connected                                                      |
-| `nzbgetClientId`         | `reconcile`                              | Sonarr's id for `NZBGet (StartOS)`                                               |
-| `prowlarrConnected`      | Connect Prowlarr, the `prowlarr` oneshot | Whether Prowlarr syncs to Sonarr; `null` until decided                           |
-| `prowlarrAppId`          | the `prowlarr` oneshot                   | Prowlarr's id for `Sonarr (StartOS)`                                             |
-| `prowlarrLegacyPending`  | Install, the `prowlarr` oneshot          | Legacy ownership awaiting handoff; false on fresh installs                       |
-| `prowlarrRemovalPending` | Connect Prowlarr, the `prowlarr` oneshot | Disconnect awaiting reconciliation, even without an id                           |
+| `store.json` key         | Set by                                   | Notes                                                                       |
+| ------------------------ | ---------------------------------------- | --------------------------------------------------------------------------- |
+| `apiKey`                 | Install                                  | 32 hex characters; also published as `api-key` on `public`                  |
+| `adminPassword`          | Set Admin Password                       | Plaintext, because Sonarr's API takes the password itself                   |
+| `mediaSources`           | Media Storage                            | `filebrowser`, `nextexplorer`, or both                                      |
+| `sharedVolumeNames`      | `reconcile-shared-volume-names`          | Last observed name by granted volume ID                                     |
+| `sharedVolumeRename`     | `reconcile-shared-volume-names`          | Pending volume IDs, unreconciled names, root IDs, series paths and suffixes |
+| `qbittorrentConnected`   | Connect qBittorrent                      | Whether qBittorrent is connected                                            |
+| `qbittorrentClientId`    | `reconcile`                              | Sonarr's id for `qBittorrent (StartOS)`                                     |
+| `nzbgetConnected`        | Connect NZBGet                           | Whether NZBGet is connected                                                 |
+| `nzbgetClientId`         | `reconcile`                              | Sonarr's id for `NZBGet (StartOS)`                                          |
+| `prowlarrConnected`      | Connect Prowlarr, the `prowlarr` oneshot | Whether Prowlarr syncs to Sonarr; `null` until decided                      |
+| `prowlarrAppId`          | the `prowlarr` oneshot                   | Prowlarr's id for `Sonarr (StartOS)`                                        |
+| `prowlarrLegacyPending`  | Install, the `prowlarr` oneshot          | Legacy ownership awaiting handoff; false on fresh installs                  |
+| `prowlarrRemovalPending` | Connect Prowlarr, the `prowlarr` oneshot | Disconnect awaiting reconciliation, even without an id                      |
 
 `config.xml` is Sonarr's own file and Sonarr rewrites it whenever settings are saved. The package writes only these keys:
 
@@ -219,9 +219,9 @@ Five actions, all available whether or not Sonarr is running. Each writes `store
 
 ## Health Checks
 
-| Check          | Probes                                                                                 | Failure means                                              |
-| -------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Web Interface  | `GET /ping` on port 8989                                                               | Sonarr is starting, migrating its database, or has crashed |
+| Check          | Probes                                                                                 | Failure means                                                      |
+| -------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Web Interface  | `GET /ping` on port 8989                                                               | Sonarr is starting, migrating its database, or has crashed         |
 | Shared Volumes | Whether each granted shared volume mounted at start; present only while one is granted | A granted volume is offline or its name is awaiting reconciliation |
 
 `/ping` answers without authentication. The oneshots report errors in the service log.
